@@ -7,7 +7,7 @@ import { createDoor, doorOpeningFromParts, removeAssemblies } from '../core/door
 import { createDrawer, restoreDrawerGuides } from '../core/drawers.js';
 import { AXIS_SIDES, OPPOSITE, SIDES, SIDE_AXIS, SIDE_NB, edgeSides } from '../core/geom.js';
 import { attachmentGap, loadKrep } from '../core/krep.js';
-import { canUsePartMaterial, edgeChoices, replacePartMaterial } from '../core/material.js';
+import { canUsePartMaterial, edgeChoices, replacePartMaterial, restoreEdges } from '../core/material.js';
 import { addWindowSill, clampRoomOffset, detachWindowSill, isRoomLamp, planRoomElement, resizedRoomElementBox, restoreWindowSills, roomAxisFixed, roomElementBox,
   roomDependentRange, roomElementFits, roomElementUsesWallColor, roomKrepContext, roomMounts, roomSillTouches, roomWallSupport, setRoomAttachmentKrep, toggleRoomAttachment,
   windowMoveBounds, windowSill } from '../core/room.js';
@@ -156,6 +156,13 @@ export class App extends EventTarget {
     this.emit('change');
   }
 
+  restoreDerived() {
+    for (const product of this.project.products) {
+      restoreDrawerGuides(this.db, product);
+      restoreEdges(this.db, product);
+    }
+  }
+
   loadSaved() {
     try {
       const snap = localStorage.getItem(STORAGE_KEY);
@@ -165,7 +172,7 @@ export class App extends EventTarget {
       const form = JSON.parse(localStorage.getItem(PRODUCT_FORM_KEY));
       if (form?.fill && SLOTS.every(({ key }) => form.parts?.[key])) this.lastProductForm = form;
     } catch {}
-    for (const product of this.project.products) restoreDrawerGuides(this.db, product);
+    this.restoreDerived();
     if (this.project.room && !this.product && this.project.products.length) this.activeId = this.project.products[0].id;
     this.setMode(this.product ? 'product' : 'room');
   }
@@ -174,7 +181,7 @@ export class App extends EventTarget {
     this.mutate(() => {
       this.project = Project.fromJSON(data);
       restoreWindowSills(this.project);
-      for (const product of this.project.products) restoreDrawerGuides(this.db, product);
+      this.restoreDerived();
       this.activeId = this.project.products[0]?.id ?? 0;
       this.selectedIds.clear();
       this.roomSelectedId = 0;

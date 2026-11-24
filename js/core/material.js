@@ -1,4 +1,4 @@
-import { AXIS_SIDES, edgeSides, SIDE_NB, EPS, OPPOSITE } from './geom.js';
+import { AXIS_SIDES, edgeSides } from './geom.js';
 import { KIND, isPanel } from './model.js';
 
 const NACH_COLOR_KINDS = new Set([8, 9, 16, 26, 100, 101, 102]);
@@ -103,16 +103,17 @@ export function loadEdges(db, product, part) {
   }
 }
 
-export function applyEdges(product, part) {
+export function applyEdges(part) {
   const thinBack = part.kind === KIND.ZAD && part.thickness < 7;
   for (const side of edgeSides(part.group)) {
     part.kr[side] = 0;
     if (thinBack || part.edge[side] < 0 || !part.edgeKod[side]) continue;
-    const nb = product.get(part.nb[SIDE_NB[side]]);
-    const touching = nb && nb.kind >= 6 && Math.abs(part.box[side] - nb.box[OPPOSITE[side]]) < EPS;
-    if (touching && !part.edgeForce[side]) continue;
     part.kr[side] = part.fixKr[side];
   }
+}
+
+export function restoreEdges(db, product) {
+  for (const part of product.realParts()) { loadEdges(db, product, part); applyEdges(part); }
 }
 
 export function edgeChoices(db, part) {

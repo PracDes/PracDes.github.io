@@ -90,7 +90,7 @@ export function refresh(db, product, part) {
   opora(product, part);
   loadKrep(db, product, part);
   loadEdges(db, product, part);
-  applyEdges(product, part);
+  applyEdges(part);
 }
 
 export function relayout(db, product, options) {
@@ -228,7 +228,7 @@ function setEdges(db, product, part, code) {
   part.edge.g = 0;
   loadEdges(db, product, part);
   opora(product, part);
-  applyEdges(product, part);
+  applyEdges(part);
 }
 
 function corpusPanel(project, db, product, { kind, group, kod, title, role, edge }) {
