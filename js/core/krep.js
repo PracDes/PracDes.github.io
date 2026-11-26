@@ -1,9 +1,11 @@
 import { SIDES, SIDE_NB, SIDE_AXIS } from './geom.js';
+import { KIND, isPanel } from './model.js';
 import { itemCost } from './price.js';
 
 const TYPED_KINDS = new Set([6, 7, 8, 9, 16, 100, 101]);
 const DEFAULT_KREP = { type: 'Евровинт', color: 'Натуральный', zag: 23005 };
 export const ZAG_FALLBACK = 23006;
+export const canEditMounts = (part) => isPanel(part) || Boolean(part.data.fitting);
 
 export function attachmentGap(db, side, kod, current) {
   const row = db.get(kod);
@@ -29,6 +31,14 @@ function nbAllowed(row, nb) {
   return true;
 }
 
+function prescribedFittingKrep(db, part, nb, side) {
+  if (part.kind === KIND.RAIL && (side === 'l' || side === 'r') && nb && isPanel(nb)) {
+    return db.get(28017);
+  }
+  if (part.kind === KIND.WALL_TUBE && side === 't' && part.title === 'Штанга выдвижная') return db.get(2570);
+  return null;
+}
+
 function penetration(row, part, nb, side) {
   const tw = row.techW;
   if (tw === '9999') return part.group === 0 || part.group === 2 ? part.thickness : 0;
@@ -46,6 +56,12 @@ export function loadKrep(db, product, part, only = null) {
     const nb = product.get(part.nb[SIDE_NB[side]]);
     let row = db.get(part.krep[side]);
     if (!part.krep[side]) {
+      row = prescribedFittingKrep(db, part, nb, side);
+      if (row) {
+        part.krep[side] = row.kod;
+        part.ftex[side] = penetration(row, part, nb, side);
+        continue;
+      }
       candidates ??= db.krepFor(part.kind).filter((entry) =>
         matchesPart(entry, part) && entry.objTip !== 'Креп 0'
         && (!(entry.lMinT > 0) || part.min[part.thickAxis] >= entry.lMinT)
@@ -77,7 +93,8 @@ export function krepChoices(db, product, part, side) {
     (!(row.lMinT > 0) || row.lMinT < thickness)
     && (!(row.lMaxT > 0) || row.lMaxT > thickness)
     && (!side || nbAllowed(row, nb))).map((row) => row.name));
-  return rows.filter((row) => names.has(row.name));
+  const current = part.data.fitting && side ? db.get(part.krep[side]) : null;
+  return rows.filter((row) => names.has(row.name) || row === current).concat(current && !rows.includes(current) ? [current] : []);
 }
 
 const EUROVINT_ARTS = new Set(['KON 5,0*50 IB', 'KON 5,0*50 IB + Шкант']);

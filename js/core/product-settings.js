@@ -45,8 +45,18 @@ function updateBounds(project, product, dimensions, sides, physical) {
           continue;
         }
         const held = part.mount[moving] || part.grab[moving] >= 0;
+        const followsBoundary = part.nb[SIDE_NB[moving]] === surface?.id || part.nb[SIDE_NB[moving]] === product.walls[moving].id;
+        if (part.data.fitting) {
+          if (held && followsBoundary) {
+            const spanning = part.data.lengthAxis === axis && (part.mount[opposite] || part.grab[opposite] >= 0);
+            if (!spanning || low) a += motion;
+            if (!spanning || !low) b += motion;
+          }
+          route.set(part.id, [a, b]);
+          continue;
+        }
         const follow = part === surface || touch(part.box[moving]) ||
-          (held && (part.nb[SIDE_NB[moving]] === surface?.id || part.nb[SIDE_NB[moving]] === product.walls[moving].id));
+          (held && followsBoundary);
         if (follow) {
           if (part === surface || part.thickAxis === axis || part.data.drawer || part.data.door || part.casper) { a += motion; b += motion; }
           else if (low) a += motion;
@@ -86,7 +96,9 @@ function updateBounds(project, product, dimensions, sides, physical) {
       }
     }
     for (const part of parts) {
-      const [a, b] = route.get(rootPart(product, part).id);
+      const root = rootPart(product, part);
+      let [a, b] = route.get(root.id);
+      if (part !== root && part.data.fitting) a = b = a === b ? a : localShift;
       part.box[lo] += a;
       part.box[hi] += b;
       if (axis === 'z') {

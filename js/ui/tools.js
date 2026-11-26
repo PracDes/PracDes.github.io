@@ -1,6 +1,7 @@
 import { KIND, PANEL_KINDS } from '../core/model.js';
 import { previewBox } from '../core/build.js';
 import { DRAWER_KINDS, automaticDrawerHeight, drawerHandles, drawerNeedsHandle, drawerPreparationQuestions, planDrawer, previewDrawer } from '../core/drawers.js';
+import { FITTING_KINDS, choosesFitting, fittingChoices, placeFitting, previewFitting, slideRodWarnings } from '../core/fittings.js';
 import { h, openModal, pickRow } from './dialogs.js';
 import { batchDialog } from './batch-dialog.js';
 
@@ -8,12 +9,14 @@ const panelBatchSettings = {};
 const drawerBatchSettings = {};
 const hasPanelOptions = (item) => item.id === KIND.POLKA || item.id === KIND.PEREG;
 
-function drawerQuestion(text, no = 'Нет', yes = 'Да') {
+function placementQuestion(title, text, no, yes) {
   return new Promise((resolve) => openModal({
-    title: 'Установка накладного ящика', body: h('div', {}, text), onClose: resolve,
+    title, body: h('div', {}, text), onClose: resolve,
     buttons: [{ text: no, action: (close) => close(false) }, { text: yes, primary: true, action: (close) => close(true) }],
   }));
 }
+
+const drawerQuestion = (text, no = 'Нет', yes = 'Да') => placementQuestion('Установка накладного ящика', text, no, yes);
 
 async function prepareDrawer(app, product, item, point, single) {
   const options = { cutSides: false, ...point.drawerOptions };
@@ -47,7 +50,7 @@ async function prepareDrawer(app, product, item, point, single) {
   return draft;
 }
 
-function startTool(app, item, sized, place, preview, batch, drawer = false) {
+function startTool(app, item, sized, place, preview, batch, drawer = false, prepare) {
   app.select(0);
   const tool = {
     item,
@@ -55,7 +58,10 @@ function startTool(app, item, sized, place, preview, batch, drawer = false) {
     preview: (product, point) => preview(product, sized(), point),
   };
   if (item.id === KIND.BOX_NAKL) {
-    tool.prepare = (product, spec, point, single) => prepareDrawer(app, product, spec, point, single);
+    prepare = (product, spec, point, single) => prepareDrawer(app, product, spec, point, single);
+  }
+  if (prepare) {
+    tool.prepare = prepare;
     tool.spec = sized;
   }
   if (batch) tool.options = (point) => batchDialog(app, app.product, tool, sized(), point, drawer, batch);
@@ -143,4 +149,36 @@ const fillerTool = {
   },
 };
 
-export const TOOLS = [panelTool, drawerTool, fillerTool];
+const fittingTool = {
+  accepts: (item, sub) => sub === 'fill' && FITTING_KINDS.has(item.id),
+  async start(app, item, readPresets) {
+    const { product, db } = app;
+    const rows = fittingChoices(db, item);
+    if (!rows.length) return app.toast('Подходящая позиция отсутствует в прайсе');
+    const kod = choosesFitting(item) ? await pickRow({
+      title: item.name.trim(), rows,
+      groupBy: (row) => row.name,
+      label: (row) => [row.art, row.color].filter(Boolean).join(' · '),
+    }) : null;
+    if ((choosesFitting(item) && kod == null) || app.product !== product || app.sub !== 'fill') return;
+    const sized = () => ({ ...withPresets(item, readPresets), kod });
+    let prepare;
+    if (item.id === KIND.ACCESSORY) {
+      prepare = async (_product, spec, point) => {
+        const side = await placementQuestion('Установка элемента', `Куда установить «${spec.name.trim()}»?`, 'На заднюю стенку', 'На перегородку');
+        return side == null ? null : { ...point, wallMount: side ? 'side' : 'g' };
+      };
+    } else if (item.tag === 'Штанга выдвижная') {
+      prepare = async (product, _spec, point) => {
+        for (const warning of slideRodWarnings(product, point)) {
+          if (!await placementQuestion(item.name, `${warning} Продолжить установку?`, 'Нет', 'Да')) return null;
+        }
+        return point;
+      };
+    }
+    startTool(app, item, sized, (a, p, spec, point) => placeFitting(a.project, db, p, spec, point),
+      (p, spec, point) => previewFitting(db, p, spec, point), null, false, prepare);
+  },
+};
+
+export const TOOLS = [panelTool, drawerTool, fillerTool, fittingTool];

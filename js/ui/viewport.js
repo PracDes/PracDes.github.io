@@ -4,6 +4,7 @@ import { OPENING_SUPPORTS, opening } from '../core/opora.js';
 import { placementNeighbors, productCursorWheelDelta } from '../core/build.js';
 import { canMove, DRAG_STEP } from '../core/move.js';
 import { KIND } from '../core/model.js';
+import { hidesWithDoors } from '../core/doors.js';
 import { materialTextureUrl } from './texture-source.js';
 import { ROOM_TEXTURES } from '../core/textures.js';
 import { normalizeAngle, productCenter, productPositionError } from '../core/product.js';
@@ -35,7 +36,6 @@ const LEFT_BUTTON = 1;
 const RIGHT_BUTTON = 2;
 const MIDDLE_BUTTON = 4;
 const BOTH_BUTTONS = LEFT_BUTTON | RIGHT_BUTTON;
-const DOOR_KINDS = new Set([KIND.DOOR_ZONE, KIND.DOOR_SET]);
 const UP = new THREE.Vector3(0, 1, 0);
 const AXIS_VECTOR = { x: new THREE.Vector3(1, 0, 0), y: UP, z: new THREE.Vector3(0, 0, 1) };
 const yaw = (product) => -THREE.MathUtils.degToRad(normalizeAngle(product.angle));
@@ -111,7 +111,8 @@ export class Viewport {
   constructor(app, host) {
     this.app = app;
     this.host = host;
-    this.showDoors = true;
+    this.doorVisibility = null;
+    this.hiddenDoorZones = new Set();
     this.showWalls = true;
     this.boundaryColor = 0;
     this.partOutlineIndex = loadPartOutlineIndex();
@@ -216,7 +217,12 @@ export class Viewport {
       if (group.userData.activeMarker) this.positionActiveProductMarker(group.userData.activeMarker, detail, app.project.room);
       this.render();
     });
-    app.addEventListener('mode', () => { this.endRoomShiftDrag(); this.sync(); });
+    app.addEventListener('mode', () => {
+      this.doorVisibility = null;
+      this.hiddenDoorZones.clear();
+      this.endRoomShiftDrag();
+      this.sync();
+    });
     app.addEventListener('select', () => { this.endRoomShiftDrag(); this.highlight(); });
     app.addEventListener('tool', () => {
       this.endRoomShiftDrag();
@@ -477,6 +483,28 @@ export class Viewport {
     if (room.activeLamp === element.id) this.roomLight.position.set(box.cx * MM, (box.b - 5) * MM, box.cz * MM);
   }
 
+  doorsVisible(product) {
+    const { app, doorVisibility } = this;
+    if (app.mode !== 'product' || app.activeId !== product.id) return true;
+    return doorVisibility?.productId === product.id ? doorVisibility.visible : app.sub !== 'fill';
+  }
+
+  toggleDoors() {
+    const { app } = this;
+    if (app.mode !== 'product' || !app.product) return;
+    const visible = !this.doorsVisible(app.product) || [...this.hiddenDoorZones].some((id) => app.product.get(id));
+    this.doorVisibility = { productId: app.product.id, visible };
+    this.hiddenDoorZones.clear();
+    app.select(0);
+    this.sync();
+  }
+
+  hideDoor(zone) {
+    this.hiddenDoorZones.add(zone.id);
+    this.app.select(0);
+    this.sync();
+  }
+
   sync() {
     const { app } = this;
     const { project } = app;
@@ -517,9 +545,10 @@ export class Viewport {
       this.productGroups.set(product.id, group);
       group.userData.productId = product.id;
       const active = product.id === app.activeId;
+      const showDoors = this.doorsVisible(product);
       for (const part of product.parts.values()) {
-        if (part.kind < 6 || part.hidden) continue;
-        if (!this.showDoors && (DOOR_KINDS.has(part.kind) || part.data.door)) continue;
+        if (part.kind < 6 || part.hidden || part.data.invisible) continue;
+        if (hidesWithDoors(part) && (!showDoors || (active && this.hiddenDoorZones.has(part.parent)))) continue;
         const { box } = part;
         if (box.sx <= 0 || box.sy <= 0 || box.sz <= 0) continue;
         const geo = new THREE.BoxGeometry(box.sx * MM, box.sy * MM, box.sz * MM);

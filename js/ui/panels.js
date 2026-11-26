@@ -8,7 +8,7 @@ import { partCost, netSize } from '../core/price.js';
 import { isFullyLocked, isPanel } from '../core/model.js';
 import { DEFAULT_WALL_COLOR, ROOM_DIMENSION, roomAxisFixed, roomElementBox, roomElementUsesWallColor,
   roomItemSpec, roomItemSupported, roomKrepContext, roomMounts } from '../core/room.js';
-import { projectTotal } from '../core/report.js';
+import { fittingCost, projectTotal } from '../core/report.js';
 import { doorOptions, defaultDoorConfig, doorOpeningFromParts, OVERLAYS, HANDLE_POS } from '../core/doors.js';
 import { startRoomTool, TOOLS } from './tools.js';
 import { productSettingsDialog } from './product-settings.js';
@@ -459,7 +459,7 @@ export class Panels {
       const d = LO_SIDES.has(side) ? positionPart.box[side] - nb.box[OPPOSITE[side]] : nb.box[OPPOSITE[side]] - positionPart.box[side];
       return Math.round(d * 10) / 10;
     };
-    const { selectedParts, selectedPanel, selectedRoots } = app;
+    const { selectedParts, selectedPanel, selectedMountPart, selectedRoots } = app;
     const gapInput = (side) => {
       const axis = SIDE_AXIS[side];
       const value = gap(side);
@@ -485,7 +485,7 @@ export class Panels {
         onchange: (e) => { if (!submitOnEnter) apply(e.currentTarget, false); },
       });
     };
-    const cost = partCost(db, part);
+    const cost = part.data.fitting ? { total: fittingCost(db, product, part) } : partCost(db, part);
     const net = netSize(part);
 
     const edges = selectedPanel ? edgeChoices(db, selectedPanel) : [];
@@ -526,13 +526,14 @@ export class Panels {
       ...sizeRows,
       isPanel(part) ? h('div', { class: 'rp-sub rp-area' },
         `Площадь: ${(net.a * net.b / 1e6).toLocaleString('ru-RU', { maximumFractionDigits: 3 })} м²`) : null,
-      ...this.mountControls(selectedPanel, () => ({ product, part: selectedPanel }),
-        () => !app.editingRoom && app.product === product && app.selectedPanel === selectedPanel),
+      ...this.mountControls(selectedMountPart, () => ({ product, part: selectedMountPart }),
+        () => !app.editingRoom && app.product === product && app.selectedMountPart === selectedMountPart),
       isPanel(part) ? h('div', { class: 'rp-sub', style: 'margin-top:4px' }, `Деталь без кромки: ${Math.round(net.a * 10) / 10} × ${Math.round(net.b * 10) / 10}`) : null,
       limitsTable,
       edgeRows.length ? h('div', { class: 'rp-head' }, 'Кромка') : null, ...edgeRows,
       h('div', { class: 'rp-head' }, 'Стоимость детали'),
-      h('div', { class: 'rp-sub' }, `${money(cost.total)} руб. (материал ${money(cost.material)}, кромка ${money(cost.edges)})`),
+      h('div', { class: 'rp-sub' }, part.data.fitting ? `${money(cost.total)} руб.`
+        : `${money(cost.total)} руб. (материал ${money(cost.material)}, кромка ${money(cost.edges)})`),
       h('div', { class: 'rp-actions' }, h('button', { class: 'danger', onclick: () => app.deleteSelected() },
         selectedRoots.length > 1 ? 'Удалить выделенное' : 'Удалить')),
     ];

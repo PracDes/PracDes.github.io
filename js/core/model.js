@@ -2,13 +2,18 @@ import { Box, sideMap, SIDES, GROUP_THICK_AXIS } from './geom.js';
 
 export const KIND = {
   WALL: -12, FLOOR_WALL: -22,
-  POL: 6, BOK: 7, POLKA: 8, PEREG: 9, ZAD: 16, ROOM_ELEMENT: 17,
+  POL: 6, BOK: 7, POLKA: 8, PEREG: 9, TUBE_POST: 11, WALL_TUBE: 12, ZAD: 16, ROOM_ELEMENT: 17, BASKET: 19, ROD: 20,
+  ACCESSORY: 95, PANTOGRAPH: 159, COLUMN: 211, WALL_COLUMN: 212, RAIL: 220, RACK: 222,
   BOX_NAKL: 14, BOX_VKL: 15, DOOR_ZONE: 34, DOOR_SET: 1034, GUIDE: 40,
   HANDLE: 1010, HINGE_IN: 1018, HINGE_ON: 1019, HINGE_HALF: 1020, HARDWARE: 2222,
 };
 
 export const PANEL_KINDS = new Set([KIND.POL, KIND.BOK, KIND.POLKA, KIND.PEREG, KIND.ZAD]);
 export const isPanel = (part) => PANEL_KINDS.has(part.kind);
+export const POSTS = new Set([KIND.TUBE_POST, KIND.COLUMN]);
+export const WALL_POSTS = new Set([KIND.WALL_TUBE, KIND.WALL_COLUMN]);
+export const linkParts = (a, b) => { (a.data.linked ??= []).push(b.id); (b.data.linked ??= []).push(a.id); };
+export const isHinge = ({ kind }) => kind === KIND.HINGE_IN || kind === KIND.HINGE_ON || kind === KIND.HINGE_HALF;
 export const isWall = (part) => part.kind < 0;
 export const isFullyLocked = (part) => part.stenDver === -9 && !part.data.drawer && !part.parent;
 export const canLockPart = (part) => isPanel(part) && !part.parent && !part.casper && [0, -1, -9].includes(part.stenDver);
@@ -109,7 +114,10 @@ export class Project {
       const { data } = part;
       if (data.drawer && data.cuts) data.cuts = data.cuts.map(remap);
       if (data.door && data.cuts) data.cuts = data.cuts.map((cut) => ({ ...cut, id: remap(cut.id), stenDver: remap(cut.stenDver) }));
+      if (data.door && data.support) data.support = remap(data.support);
+      if (data.door && data.leaf) data.leaf = remap(data.leaf);
       if (data.yglybBy) data.yglybBy = data.yglybBy.map(remap);
+      if (data.linked) data.linked = data.linked.map(remap);
       return new Part({ ...part, id: remap(part.id), parent: remap(part.parent), children: part.children.map(remap),
         nb: remapEntries(part.nb), stenDver: remap(part.stenDver) });
     };
@@ -132,13 +140,13 @@ export class Project {
   }
 
   removePart(product, part) {
-    for (const childId of [...part.children]) {
-      const child = product.get(childId);
-      if (child) this.removePart(product, child);
-    }
     product.parts.delete(part.id);
+    for (const id of [...part.children, ...(part.data.linked ?? [])]) {
+      const linked = product.get(id);
+      if (linked) this.removePart(product, linked);
+    }
     const parent = part.parent && product.get(part.parent);
-    if (parent) parent.children = parent.children.filter((id) => id !== part.id);
+    if (parent) parent.children = parent.children.filter((childId) => childId !== part.id);
     for (const [role, id] of Object.entries(product.roles)) if (id === part.id) delete product.roles[role];
   }
 

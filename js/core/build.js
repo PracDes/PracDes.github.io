@@ -1,5 +1,5 @@
 import { Box, SIDES, SIDE_NB, OPPOSITE, AXIS_SIDES, GROUP_THICK_AXIS, sideMap } from './geom.js';
-import { KIND, isPanel, Part } from './model.js';
+import { KIND, POSTS, isPanel, Part } from './model.js';
 import { findNeighbors, opora, neighbors, OPENING_SUPPORTS } from './opora.js';
 import { applyMaterial, loadEdges, applyEdges, frontEdgeInset } from './material.js';
 import { loadKrep } from './krep.js';
@@ -10,7 +10,6 @@ export const KREP_CHETVERT = 22934;
 export const KREP_ZAD_MINIFIX = 30640;
 export const PAZ_OTSTUP = 12;
 const CURSOR = 0.1;
-const TUBE_KINDS = new Set([11, 13, 211, 213]);
 
 export class BuildError extends Error {}
 
@@ -76,8 +75,9 @@ export function fit(product, part) {
   const spans = { x: ['l', 'r', nb.x1, nb.x2], y: ['b', 't', nb.y1, nb.y2], z: ['g', 'f', nb.z1, nb.z2] };
   for (const [axis, [lo, hi, n1, n2]] of Object.entries(spans)) {
     const free = n2.box[lo] - n1.box[hi] - grab(lo) - grab(hi);
-    if (free <= 0) { if (held(lo) && held(hi)) part.box.setSize(axis, 0, lo); continue; }
-    if (part.box.size(axis) > free || (held(lo) && held(hi))) part.box.setSize(axis, free, lo);
+    const spanning = held(lo) && held(hi) && (!part.data.fitting || part.data.lengthAxis === axis);
+    if (free <= 0) { if (spanning) part.box.setSize(axis, 0, lo); continue; }
+    if (spanning || (!part.data.fitting && part.box.size(axis) > free)) part.box.setSize(axis, free, lo);
   }
   clampSize(part);
   for (const [, [lo, hi, n1, n2]] of Object.entries(spans)) {
@@ -96,7 +96,7 @@ export function refresh(db, product, part) {
 export function relayout(db, product, options) {
   for (let pass = 0; pass < 2; pass++) {
     for (const part of product.parts.values()) {
-      if (part.kind >= 6 && !part.parent) fit(product, part);
+      if (part.kind >= 6 && (!part.parent || part.data.rackRod)) fit(product, part);
     }
   }
   reflowDrawers(db, product, options);
@@ -139,13 +139,15 @@ function depthSpan(part, nb, spanning) {
   const limit = (p) => { g = Math.max(g, p.box.g); f = Math.min(f, p.box.f); };
   if (spanning) {
     for (const [side, other] of [[nb.x1, nb.y1], [nb.x2, nb.y2]]) {
-      if (TUBE_KINDS.has(side.kind)) continue;
+      if (POSTS.has(side.kind)) continue;
       limit(side);
       if (part.group !== 1) limit(other);
     }
   } else { limit(nb.y1); limit(nb.y2); }
   return { g, f };
 }
+
+const postFront = (product, post) => Math.max(product.get(post.nb.y1)?.box.f ?? 0, product.get(post.nb.y2)?.box.f ?? 0);
 
 const THICK_KEY = { 0: 'G', 1: 'H', 2: 'W' };
 
@@ -167,6 +169,9 @@ export function planBox(product, item, point, self = null) {
   const own = neighbors(product, findNeighbors(product, box, probe.id));
   const spanning = w === null;
   const span = depthSpan(probe, own, spanning);
+  if (item.id === KIND.POLKA) for (const support of [own.x1, own.x2, own.z1, own.z2]) {
+    if (POSTS.has(support.kind)) span.f = Math.min(span.f, postFront(product, support));
+  }
   const fixed = spanning
     ? (own.x1.kind !== KIND.WALL && probe.mount.l) || (own.x2.kind !== KIND.WALL && probe.mount.r)
     : (own.y1.kind !== KIND.FLOOR_WALL && probe.mount.b) || (own.y2.kind !== KIND.WALL && probe.mount.t);

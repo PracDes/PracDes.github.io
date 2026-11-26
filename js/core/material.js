@@ -47,12 +47,18 @@ export function applyMaterial(db, product, part) {
   return row;
 }
 
+const limitFields = (group, key) => Object.entries(MATERIAL_AXES[group]).map(([axis, field]) => [axis, key + field]);
+
+export function profileLimits(row, group) {
+  return Object.fromEntries(['min', 'max'].map((key) => [key, Object.fromEntries(limitFields(group, key)
+    .map(([axis, field]) => [axis, row[field] ?? 0]))]));
+}
+
 export function materialLimits(db, part) {
   const row = isPanel(part) && db.get(part.kod);
-  const axes = MATERIAL_AXES[part.group];
-  if (!row || !axes) return { min: part.min, max: part.max };
-  const limits = (key) => Object.fromEntries(Object.entries(axes).map(([axis, field]) =>
-    [axis, row[key + field] ?? part[key][axis]]));
+  if (!row || !MATERIAL_AXES[part.group]) return { min: part.min, max: part.max };
+  const limits = (key) => Object.fromEntries(limitFields(part.group, key)
+    .map(([axis, field]) => [axis, row[field] ?? part[key][axis]]));
   return { min: limits('min'), max: limits('max') };
 }
 

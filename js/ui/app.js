@@ -1,12 +1,13 @@
-import { canLockPart, isFullyLocked, KIND, Project, isPanel } from '../core/model.js';
+import { canLockPart, isFullyLocked, KIND, POSTS, Project, isPanel, isHinge } from '../core/model.js';
 import { place, relayout, BuildError } from '../core/build.js';
 import { canMove, canResize, canSetGapDirectly, centerHandle, movePart, resizePart, setGap, rootPart, violations } from '../core/move.js';
 import { SLOTS, createProduct, moveProductInRoom, normalizeAngle, productCenter, productPosition, productPositionDetails, productPositionError, wallPosition } from '../core/product.js';
 import { centeredOffset, opora } from '../core/opora.js';
-import { createDoor, doorOpeningFromParts, removeAssemblies } from '../core/doors.js';
+import { createDoor, doorOpeningFromParts, removeAssemblies, restoreHingeMounts } from '../core/doors.js';
 import { createDrawer, restoreDrawerGuides } from '../core/drawers.js';
 import { AXIS_SIDES, OPPOSITE, SIDES, SIDE_AXIS, SIDE_NB, edgeSides } from '../core/geom.js';
-import { attachmentGap, loadKrep } from '../core/krep.js';
+import { attachmentGap, canEditMounts, loadKrep } from '../core/krep.js';
+import { placeWallBracket, restoreFittings } from '../core/fittings.js';
 import { canUsePartMaterial, edgeChoices, replacePartMaterial, restoreEdges } from '../core/material.js';
 import { addWindowSill, clampRoomOffset, detachWindowSill, isRoomLamp, planRoomElement, resizedRoomElementBox, restoreWindowSills, roomAxisFixed, roomElementBox,
   roomDependentRange, roomElementFits, roomElementUsesWallColor, roomKrepContext, roomMounts, roomSillTouches, roomWallSupport, setRoomAttachmentKrep, toggleRoomAttachment,
@@ -34,6 +35,9 @@ function setMount(db, product, part, side, enabled) {
   }
   opora(product, part);
   loadKrep(db, product, part, side);
+  if (part.data.lengthAxis && part.data.fitting && part.kind !== KIND.BASKET && part.kind !== KIND.PANTOGRAPH && !part.krep[side]) {
+    throw new BuildError('Для этой стороны нет подходящего крепления в прайсе');
+  }
   part.grab[side] = attachmentGrab(db, product, part, side, part.krep[side]);
 }
 
@@ -77,11 +81,15 @@ export class App extends EventTarget {
     const part = this.selected;
     return part && isPanel(part) ? part : this.selectedParts.find(isPanel) ?? null;
   }
+  get selectedMountPart() {
+    const part = this.selected;
+    return part && canEditMounts(part) ? part : this.selectedParts.find(canEditMounts) ?? null;
+  }
   get selectedRoots() {
     const { product } = this;
     return [...new Set(this.selectedParts.map((part) => rootPart(product, part)))];
   }
-  get movable() { const p = this.selected; return p ? rootPart(this.product, p) : null; }
+  get movable() { const p = this.selected; return p && !isHinge(p) ? rootPart(this.product, p) : p; }
   get canUndo() { return !this.dragSnap && !this.placement && this.undoStack.length > 0; }
   get canRedo() { return !this.dragSnap && !this.placement && this.redoStack.length > 0; }
   get previousProductForm() { return this.lastProductForm ?? this.project.products.at(-1)?.form ?? null; }
@@ -160,6 +168,8 @@ export class App extends EventTarget {
     for (const product of this.project.products) {
       restoreDrawerGuides(this.db, product);
       restoreEdges(this.db, product);
+      restoreFittings(this.db, product, this.catalog);
+      restoreHingeMounts(this.db, product);
     }
   }
 
@@ -588,6 +598,12 @@ export class App extends EventTarget {
     return place(this.project, this.db, product, item, point);
   }
 
+  addWallBracket(part) {
+    const { product } = this;
+    if (this.dragSnap || this.placement || product?.get(part?.id) !== part || !POSTS.has(part.kind)) return false;
+    return this.mutate(() => Boolean(placeWallBracket(this.project, this.db, product, part)));
+  }
+
   deleteSelected() {
     if (this.editingRoom) {
       if (!this.roomSelected) return;
@@ -680,9 +696,10 @@ export class App extends EventTarget {
 
   nudgeSelected(axis, delta) {
     if (this.mode !== 'product' || this.tool || this.dragSnap) return;
-    const { product, selectedRoots } = this;
+    const { product, selectedParts } = this;
     const [side] = AXIS_SIDES[axis];
-    const targets = selectedRoots.filter((part) => canMove(product, part, axis))
+    const movable = new Set(selectedParts.map((part) => isHinge(part) ? part : rootPart(product, part)));
+    const targets = [...movable].filter((part) => canMove(product, part, axis))
       .map((part) => ({ part, position: part.box[side] + delta }))
       .sort((a, b) => Math.sign(delta) * (b.position - a.position));
     if (!targets.length) return;
@@ -738,10 +755,10 @@ export class App extends EventTarget {
         return changed;
       });
     }
-    const { product, selectedPanel, selectedParts } = this;
-    if (!selectedPanel) return;
-    const enabled = !selectedPanel.mount[side];
-    const targets = selectedParts.filter((part) => isPanel(part) && part.mount[side] !== enabled);
+    const { product, selectedMountPart, selectedParts } = this;
+    if (!selectedMountPart) return;
+    const enabled = !selectedMountPart.mount[side];
+    const targets = selectedParts.filter((part) => canEditMounts(part) && part.mount[side] !== enabled);
     if (!targets.length) return;
     this.mutate(() => {
       for (const part of targets) setMount(this.db, product, part, side, enabled);
@@ -750,17 +767,17 @@ export class App extends EventTarget {
   }
 
   setKrep(side, kod, { replace = false } = {}) {
-    const { db, product, selectedPanel, selectedParts } = this;
-    if (!(this.editingRoom ? this.roomSelected : selectedPanel)) return;
+    const { db, product, selectedMountPart, selectedParts } = this;
+    if (!(this.editingRoom ? this.roomSelected : selectedMountPart)) return;
     if (kod !== 0 && !db.krepCatalog().includes(db.get(kod))) return this.toast('Крепление не найдено в прайсе');
     if (this.editingRoom) return this.setRoomKrep(side, kod, replace);
-    const old = replace && side ? selectedPanel.krep[side] : 0;
-    const targets = new Map(selectedParts.filter(isPanel).map((part) => [
+    const old = replace && side ? selectedMountPart.krep[side] : 0;
+    const targets = new Map(selectedParts.filter(canEditMounts).map((part) => [
       part, new Set(side ? [side] : SIDES.filter((s) => part.mount[s])),
     ]));
     if (old > 0) {
       for (const part of product.parts.values()) {
-        if (!isPanel(part)) continue;
+        if (!canEditMounts(part)) continue;
         for (const s of SIDES) {
           if (part.krep[s] !== old) continue;
           if (!targets.has(part)) targets.set(part, new Set());

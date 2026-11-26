@@ -1,7 +1,7 @@
 import { AXIS_SIDES, OPPOSITE, SIDES, SIDE_NB, SIDE_AXIS, EPS } from './geom.js';
-import { isFullyLocked, KIND } from './model.js';
+import { isFullyLocked, isHinge, KIND, POSTS, WALL_POSTS } from './model.js';
 import { frontEdgeInset, materialLimits } from './material.js';
-import { opora } from './opora.js';
+import { opora, wallPosts } from './opora.js';
 import { relayout, BuildError } from './build.js';
 import { drawerWidthLimits } from './drawers.js';
 
@@ -14,6 +14,7 @@ const SHIFT = [1, 1];
 const EDGE_SUPPORTS = new Set([KIND.POL, KIND.BOK, KIND.POLKA, KIND.PEREG, 101]);
 const held = (part, side) => part.mount[side] || part.grab[side] !== -1;
 const gap = (part, side) => part.grab[side] === -1 ? 0 : part.grab[side];
+const pullsPosts = (part, axis) => axis === 'x' && WALL_POSTS.has(part.kind);
 
 export function partSizeLimits(db, part, axis) {
   const { min, max } = materialLimits(db, part);
@@ -49,6 +50,7 @@ export function centerHandle(product, handle, axis) {
 }
 
 export function canMove(product, part, axis) {
+  if (isHinge(part)) return axis === 'y' && Boolean(product.get(part.parent));
   if (part.parent || part.casper) return false;
   if (part.data.drawer) return axis === 'y';
   if (part.stenDver !== -1) return false;
@@ -78,6 +80,8 @@ function* parallelSupports(product, part, axis, withEdge) {
   if (part.stenDver === 0) return;
   for (const side of SIDES) {
     if (SIDE_AXIS[side] === axis || !held(part, side)) continue;
+    if (part.kind === KIND.WALL_TUBE && axis === 'x' && SIDE_AXIS[side] === 'z') continue;
+    if (POSTS.has(part.kind) && axis === 'z') continue;
     const support = product.get(part.nb[SIDE_NB[side]]);
     if (!(support?.kind >= 6)) continue;
     const inset = withEdge && axis === 'z' ? mountedFrontInset(product, part, support, side) : 0;
@@ -89,7 +93,8 @@ function dependentsOf(product) {
   const dependents = new Map();
   for (const part of product.realParts()) {
     if (part.casper && !part.parent) continue;
-    const supports = part.parent ? [part.parent] : SIDES.filter((side) => held(part, side)).map((side) => part.nb[SIDE_NB[side]]);
+    const supports = part.parent ? [part.parent] : [];
+    if (!part.parent || part.data.rackRod) for (const side of SIDES) if (held(part, side)) supports.push(part.nb[SIDE_NB[side]]);
     for (const id of new Set(supports)) {
       if (!dependents.has(id)) dependents.set(id, []);
       dependents.get(id).push(part);
@@ -111,7 +116,7 @@ function movement(product, root, axis, rootShift = SHIFT, resize = null, depende
       && direction * (part.box[side] - support.box[other]) <= gap(part, side) + EPS;
   };
   const displacement = (part) => {
-    if (part.parent) return travels(part.parent) ? SHIFT : STILL;
+    if (part.parent && (axis !== 'x' || !part.data.rackRod)) return travels(part.parent) ? SHIFT : STILL;
     if (isFullyLocked(part)) return STILL;
     const low = held(part, lo);
     const high = held(part, hi);
@@ -173,7 +178,7 @@ function movementRange(db, product, axis, shifts, resized = null) {
   const range = { min: -Infinity, max: Infinity };
   for (const [id, [a, b]] of shifts) {
     const part = product.get(id);
-    if (part.parent || part.casper) continue;
+    if ((part.parent && (axis !== 'x' || !part.data.rackRod)) || part.casper) continue;
     const lower = product.get(part.nb[SIDE_NB[lo]]) ?? product.walls[lo];
     const upper = product.get(part.nb[SIDE_NB[hi]]) ?? product.walls[hi];
     const locked = isFullyLocked(part);
@@ -212,11 +217,15 @@ export function violations(product) {
   for (const part of product.parts.values()) {
     if (part.kind < 6 || part.casper || isFullyLocked(part)) continue;
     for (const axis of AXES) {
-      const size = part.box.size(axis);
+      const [lo, hi] = AXIS_SIDES[axis];
+      const spanning = part.data.fitting && part.data.lengthAxis === axis && held(part, lo) && held(part, hi);
+      const lower = spanning && product.get(part.nb[SIDE_NB[lo]]);
+      const upper = spanning && product.get(part.nb[SIDE_NB[hi]]);
+      const size = lower && upper ? upper.box[lo] - lower.box[hi] - gap(part, lo) - gap(part, hi) : part.box.size(axis);
       const min = Math.max(part.min[axis], EPS);
       if (size < min - EPS) out.push({ part, axis, kind: 'min', limit: part.min[axis] });
       const max = part.max[axis];
-      if (max > 0 && size > max + EPS && !LONG[axis]?.has(part.kind) && !part.parent) out.push({ part, axis, kind: 'max', limit: max });
+      if (max > 0 && size > max + EPS && !LONG[axis]?.has(part.kind) && (!part.parent || spanning)) out.push({ part, axis, kind: 'max', limit: max });
     }
   }
   return out;
@@ -259,13 +268,31 @@ export function movePart(db, product, part, axis, lo, { manual = false } = {}) {
   if (!canMove(product, part, axis) && !(manual && isFullyLocked(part))) {
     throw new BuildError(isFullyLocked(part) ? 'Деталь заблокирована' : 'Деталь закреплена с двух сторон и по этой оси не двигается');
   }
+  if (isHinge(part)) {
+    const { box } = part;
+    const leaf = product.get(part.data.leaf) ?? product.get(part.parent);
+    let min = leaf.box.b;
+    let max = leaf.box.t - box.sy;
+    if (!part.casper) for (const other of product.realParts()) {
+      if (other === part || other.casper || !other.box.overlaps(box, 'x') || !other.box.overlaps(box, 'z')) continue;
+      if (other.box.cy <= box.cy) min = Math.max(min, Math.min(box.b, other.box.t));
+      else max = Math.min(max, Math.max(box.b, other.box.b - box.sy));
+    }
+    const next = Math.max(min, Math.min(max, lo));
+    if (!Number.isFinite(next) || max < min || Math.abs(next - box.b) < EPS) return false;
+    box.moveSide('b', next);
+    return true;
+  }
   opora(product, part);
   const [low] = AXIS_SIDES[axis];
   const shifts = movement(product, part, axis);
   const { min, max } = movementRange(db, product, axis, shifts);
   const delta = Math.max(min, Math.min(max, lo - part.box[low]));
   if (!Number.isFinite(delta) || Math.abs(delta) < EPS) return false;
-  return guarded(db, product, () => applyMovement(product, axis, shifts, delta));
+  return guarded(db, product, () => {
+    applyMovement(product, axis, shifts, delta);
+    if (pullsPosts(part, axis)) for (const post of wallPosts(product, part)) post.box.moveCenter('x', part.box.cx);
+  });
 }
 
 export function resizeFaces(box, axis, size, { keepHigh, fixedLow, fixedHigh }, shiftFace) {

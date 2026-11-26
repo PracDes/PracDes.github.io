@@ -1,4 +1,5 @@
 import { AXIS_SIDES, gt, lt } from './geom.js';
+import { POSTS } from './model.js';
 
 export const OPENING_SUPPORTS = ['x1', 'x2', 'y1', 'y2'];
 
@@ -36,7 +37,8 @@ function nearestSupports(walls, candidates, box, selfId, select) {
 export function findNeighbors(product, box, selfId = 0, filter = null) {
   const candidates = [];
   for (const p of product.parts.values()) {
-    if (p.id === selfId || p.casper || p.kind === -1 || (selfId && p.parent === selfId)) continue;
+    if (p.id === selfId || p.casper || p.kind === -1) continue;
+    if (selfId && p.parent === selfId) continue;
     if (filter && !filter(p)) continue;
     candidates.push(p);
   }
@@ -67,6 +69,10 @@ export function opora(product, part) {
 
 export function neighbors(product, nb) {
   return Object.fromEntries(Object.entries(nb).map(([k, id]) => [k, product.get(id)]));
+}
+
+export function wallPosts(product, part) {
+  return ['z1', 'z2'].map((side) => product.get(part.nb[side])).filter((nb) => POSTS.has(nb?.kind));
 }
 
 export function opening(product, nb) {

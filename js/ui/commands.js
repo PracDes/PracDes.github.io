@@ -1,6 +1,6 @@
 import { confirmDialog, openModal, h } from './dialogs.js';
 import { DRAG_STEP, rootPart } from '../core/move.js';
-import { canLockPart, KIND } from '../core/model.js';
+import { canLockPart, KIND, POSTS } from '../core/model.js';
 import { AXIS_SIDES } from '../core/geom.js';
 import { isRoomLamp, roomAxisFixed, roomElementBox } from '../core/room.js';
 import { bindTouchGestures } from './touch.js';
@@ -60,7 +60,7 @@ export function bindCommands(app, viewport, panels) {
       const input = (key, label) => h('label', { style: 'display:grid;gap:3px;margin-bottom:8px' }, label,
         h('input', { type: 'text', value: info[key] ?? '', style: 'width:360px', oninput: (e) => { info[key] = e.target.value; } }));
       openModal({
-        title: 'Данные договора', body: h('div', {}, input('number', 'Номер договора'), input('note', 'Дополнительно')),
+        title: 'Данные договора', body: h('div', {}, input('number', 'Номер договора'), input('manager', 'Менеджер компании'), input('note', 'Дополнительно')),
         buttons: [{ text: 'Отмена', action: (c) => c(null) }, { text: 'Сохранить', primary: true, action: (c) => { app.mutate(() => { app.project.info = info; }); c(true); } }],
       });
     },
@@ -74,11 +74,11 @@ export function bindCommands(app, viewport, panels) {
     'view-iso': () => viewport.view('iso'),
     'boundary-color': () => viewport.cycleBoundaryColor(),
     'part-outline': () => { viewport.cyclePartOutline(); updateOutlineButton(); },
-    'toggle-doors': () => { viewport.showDoors = !viewport.showDoors; viewport.sync(); },
+    'toggle-doors': () => viewport.toggleDoors(),
     'toggle-walls': () => { viewport.showWalls = !viewport.showWalls; viewport.sync(); },
     'report-xlsx': async () => {
       const { exportReport } = await import('./xlsx.js');
-      exportReport(app, download);
+      await exportReport(app, download);
     },
   };
   document.querySelectorAll('[data-cmd]').forEach((b) => b.addEventListener('click', () => commands[b.dataset.cmd]?.()));
@@ -146,7 +146,9 @@ export function bindCommands(app, viewport, panels) {
     ] : [[part.stenDver === -9 ? 'Разблокировать [полностью]' : 'Разблокировать', () => app.setPartLock(-1)]] : [];
     openMenu(e, [
       ['Крепления и размеры', () => panels.showPartPanel()],
+      ...(POSTS.has(root.kind) ? [['Добавить настенную колонну / трубу', () => app.addWallBracket(root)]] : []),
       ...locks,
+      ...(root.kind === KIND.DOOR_ZONE ? [['Скрыть дверь', () => viewport.hideDoor(root)]] : []),
       [caption, commands.delete],
     ]);
   });

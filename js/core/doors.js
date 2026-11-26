@@ -1,10 +1,11 @@
-import { Box, handleSize } from './geom.js';
-import { isFullyLocked, KIND, isPanel } from './model.js';
+import { Box, handleSize, sideMap } from './geom.js';
+import { isFullyLocked, KIND, isPanel, isHinge } from './model.js';
 import { parseIdList } from './db.js';
 import { neighbors } from './opora.js';
 import { placementNeighbors, relayout, BuildError } from './build.js';
 import { isKit } from './product.js';
 import { DRAWER_KINDS, releaseDrawer, resumeDrawerCuts } from './drawers.js';
+import { loadKrep } from './krep.js';
 
 const DK = { LEAF: 4, HANDLE: 10, HINGE_IN: 18, HINGE_ON: 19, HINGE_HALF: 20, MAX_W: 31, MIN_W: 39, MAX_H: 38, MIN_H: 40 };
 export const OVERLAYS = { in: 'Вкладная', full: 'Накладная', half: 'Полунакладная' };
@@ -15,6 +16,8 @@ const FRONT_OFFSET = 5;
 const HANDLE_INSET = 40;
 const HINGE_INSET = 100;
 const MAX_OVERLAY_THICKNESS = 18;
+
+export const hidesWithDoors = (part) => !isHinge(part) && (part.data.door || part.kind === KIND.DOOR_ZONE || part.kind === KIND.DOOR_SET);
 
 function rowsOf(db, system, dk) {
   const entry = system.find((d) => d.dk === dk);
@@ -56,6 +59,16 @@ function hingeCount(height) {
 function hingeRow(db, system, overlay, family) {
   const rows = rowsOf(db, system, HINGE_DK[overlay]);
   return rows.find((r) => r.sub === family) ?? null;
+}
+
+function hingeFor(db, system, cfg, handle, overlay) {
+  const direct = { in: handle?.krom1, full: handle?.krom2, half: handle?.krom3 };
+  const row = (type) => (handle && /без ручек/i.test(handle.name) ? db.get(direct[type]) : null)
+    ?? hingeRow(db, system, type, cfg.family);
+  const matching = row(overlay);
+  if (matching) return { row: matching, kind: HINGE_KIND[overlay] };
+  const inset = row('in');
+  return inset && { row: inset, kind: KIND.HINGE_IN };
 }
 
 export function doorOpeningFromParts(parts) {
@@ -148,8 +161,8 @@ export function createDoor(project, db, product, system, cfg, point) {
     const handleLeft = pos.endsWith('L');
     if (handleRow) addHandle(project, product, zone, leaf, handleRow, pos);
     const hingeSide = handleLeft ? 'r' : 'l';
-    const hinge = hingeRow(db, system, over[hingeSide], cfg.family);
-    if (hinge) addHinges(project, product, zone, leaf, hinge, HINGE_KIND[over[hingeSide]], hingeSide, sides[hingeSide], hingeCount(zt - zb));
+    const hinge = hingeFor(db, system, cfg, handleRow, over[hingeSide]);
+    if (hinge) addHinges(project, product, zone, leaf, hinge.row, hinge.kind, hingeSide, sides[hingeSide], hingeCount(zt - zb));
   }
   relayout(db, product);
   return leaves[0];
@@ -164,21 +177,40 @@ function addHandle(project, product, zone, leaf, row, pos) {
   if (pos[1] === 'T') bottom = leaf.box.t - HANDLE_INSET - sy;
   project.addPart(product, {
     kind: KIND.HANDLE, group: horizontal ? 1 : 2, kod: row.kod, name: row.name, color: row.color ?? '', title: row.name, parent: zone.id, casper: true,
-    box: new Box(left, left + sx, bottom, bottom + sy, leaf.box.f, leaf.box.f + sz), data: { door: true },
+    box: new Box(left, left + sx, bottom, bottom + sy, leaf.box.f, leaf.box.f + sz), data: { door: true, invisible: /без ручек/i.test(row.name) },
   });
 }
 
 function addHinges(project, product, zone, leaf, row, kind, side, holder, count) {
-  const x = side === 'l' ? (holder.kind >= 6 ? holder.box.r : leaf.box.l) : (holder.kind >= 6 ? holder.box.l : leaf.box.r) - 40;
+  const { w: width, h: height, t: depth } = row;
+  const left = side === 'l';
+  const falsePanel = row.dop === 'Под фальшпанель';
+  const edge = falsePanel ? zone.box[side] : holder.box[left ? 'r' : 'l'];
+  const x = left ? edge : edge - width;
   const top = leaf.box.t - HINGE_INSET;
   const bottom = leaf.box.b + HINGE_INSET;
-  for (let i = 0; i < count; i++) {
-    const cy = count === 1 ? leaf.box.cy : top - ((top - bottom) * i) / (count - 1);
+  const y = [top, bottom];
+  for (let i = 1; i < count - 1; i++) y.push(zone.box.t - HINGE_INSET - (zone.box.sy - 2 * HINGE_INSET) * i / (count - 1));
+  const front = zone.box.g - 0.01;
+  for (const cy of y) {
     project.addPart(product, {
-      kind, group: 2, kod: row.kod, name: row.name, color: row.color ?? '', parent: zone.id, casper: true,
-      title: `${row.name} ( ${side === 'l' ? 'левые' : 'правые'} )`,
-      box: new Box(x, x + 40, cy - 25, cy + 25, leaf.box.g - 12, leaf.box.g), data: { door: true },
+      kind, group: 0, kod: row.kod, name: row.name, color: row.color ?? '', parent: zone.id,
+      title: `${row.name} ( ${left ? 'левые' : 'правые'} )`,
+      box: new Box(x, x + width, cy - height / 2, cy + height / 2, front - depth, front),
+      mount: { ...sideMap(false), [side]: true },
+      data: { door: true, support: holder.id, leaf: leaf.id },
     });
+  }
+}
+
+export function restoreHingeMounts(db, product) {
+  for (const part of product.realParts()) {
+    if (!isHinge(part) || !part.data.support || part.mount.l || part.mount.r) continue;
+    const zone = product.get(part.parent);
+    if (!zone || ![zone.nb.x1, zone.nb.x2].includes(part.data.support)) continue;
+    const side = zone.nb.x1 === part.data.support ? 'l' : 'r';
+    part.mount[side] = true;
+    loadKrep(db, product, part, side);
   }
 }
 
@@ -192,6 +224,7 @@ export function removeAssemblies(project, db, product, roots) {
     ? [...product.parts.values()].filter((part) => part.kind === KIND.DOOR_ZONE)
     : [];
   for (const root of ordered) {
+    if (!product.parts.has(root.id)) continue;
     if (root.kind === KIND.DOOR_ZONE) {
       for (const cut of root.data.cuts ?? []) {
         const p = product.get(cut.id);

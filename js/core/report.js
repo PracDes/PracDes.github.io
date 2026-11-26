@@ -1,4 +1,4 @@
-import { SIDES, edgeSides } from './geom.js';
+import { AXIS_SIDES, SIDES, edgeSides } from './geom.js';
 import { KIND } from './model.js';
 import { DRAWER_KINDS } from './drawers.js';
 import { grossSize, netSize, partCost, edgeList, priceUnit, itemCost } from './price.js';
@@ -20,9 +20,69 @@ function uniqueJoin(values) {
   return [...new Set(values.filter(Boolean))].join(', ');
 }
 
-function detailKey(part, gross) {
+const REPORT_EDGES = { 0: ['l', 'r', 't', 'b'], 1: ['f', 'g', 'l', 'r'], 2: ['f', 'g', 't', 'b'] };
+
+function detailOperations(db, part, edges) {
+  const bySide = new Map(edges.map((edge) => [edge.side, edge]));
+  return (REPORT_EDGES[part.group] ?? []).map((side) => {
+    const edge = bySide.get(side);
+    const thickness = part.kr[side];
+    const band = edge && `${size(thickness)} мм ${thickness > 1.1 ? 'V' : thickness < 0.6 ? 'L' : 'E'}-${edge.row.color ?? ''}`;
+    const fitting = part.mount[side] && db.get(part.krep[side]);
+    const cut = /^(Паз|Четверть)$/.test(fitting?.art ?? '') && fitting.name;
+    return [band, cut].filter(Boolean).join(' / ');
+  });
+}
+
+function fittingLength(part) {
+  const axis = part.data.lengthAxis;
+  if (!axis) return 0;
+  const [lo, hi] = AXIS_SIDES[axis];
+  return Math.max(0, part.box.size(axis) + part.ftex[lo] + part.ftex[hi] - part.kr[lo] - part.kr[hi]);
+}
+
+function hardwareDetail(db, product, part, row, length, memberLength = () => length) {
+  const parts = [];
+  const add = (code, count, size) => {
+    const member = db.get(code);
+    parts.push({ row: member, count, length: size, cost: itemCost(db, member, size) * count });
+  };
+  if (row.unit !== 'шт.') for (const [code, times] of resolveSostav(db, product, part, row)) {
+    add(code, (db.get(code).qty ?? 1) * times, length);
+  }
+  for (const [code, times] of db.komplekt(row)) add(code, times, memberLength(db.get(code)));
+  return { parts, total: itemCost(db, { ...row, sostav: '' }, length) + parts.reduce((sum, sub) => sum + sub.cost, 0) };
+}
+
+function profileLight(db, product, part, row, length) {
+  if (!part.data.lengthAxis || row.inf !== 'Со светодиодной лентой') return null;
+  const kit = db.get(9627);
+  if (!kit) return null;
+  const lengthWithoutJoint = AXIS_SIDES[part.data.lengthAxis].reduce((value, side) =>
+    value - (part.krep[side] === 2499 ? part.ftex[side] : 0), length);
+  if (lengthWithoutJoint <= 0) return null;
+  const detail = hardwareDetail(db, product, part, kit, lengthWithoutJoint,
+    (member) => member.kod === 31933 ? 1000 : lengthWithoutJoint + (member.lMinH ?? 0));
+  return { row: kit, length: lengthWithoutJoint, ...detail };
+}
+
+export function fittingCost(db, product, part) {
+  const row = db.get(part.kod);
+  if (!row) return 0;
+  const length = fittingLength(part);
+  return hardwareDetail(db, product, part, row, length).total + (profileLight(db, product, part, row, length)?.total ?? 0);
+}
+
+function detailName(part, row) {
+  if (part.kind === KIND.ROD || part.kind === KIND.RAIL) return `Вешалка (${row.name})`;
+  return part.data.fitting ? row.name : part.title || row.name;
+}
+
+function detailKey(part, gross, name) {
   const edges = edgeSides(part.group).map((s) => `${part.kr[s] > 0 ? part.edgeKod[s] : 0}`).join('.');
-  return [part.kod, part.title, part.group, size(gross.a), size(gross.b), edges, SIDES.map((s) => part.ftex[s]).join('.')].join('|');
+  const length = part.data.lengthAxis ? size(fittingLength(part)) : '';
+  return [part.kod, name, part.group, size(gross.a), size(gross.b), length, edges,
+    SIDES.map((s) => `${part.ftex[s]}:${part.mount[s] ? part.krep[s] : 0}`).join('.')].join('|');
 }
 
 function collectDetails(db, product) {
@@ -32,9 +92,10 @@ function collectDetails(db, product) {
     if (!row || part.excluded || (part.hidden && !DRAWER_KINDS.has(part.kind))) continue;
     if (!inReport(row)) continue;
     const gross = grossSize(part);
-    const key = detailKey(part, gross);
+    const name = detailName(part, row);
+    const key = detailKey(part, gross, name);
     let g = groups.get(key);
-    if (!g) { g = { part, row, gross, count: 0 }; groups.set(key, g); }
+    if (!g) { g = { part, row, name, gross, count: 0 }; groups.set(key, g); }
     g.count += part.qty * product.count;
   }
   return [...groups.values()];
@@ -62,41 +123,49 @@ export function productReport(db, product, prefix) {
   const rows = [];
   let total = 0;
   let pos = 0;
+  const addMembers = (num, members, qty) => {
+    let m = 0;
+    for (const sub of members) {
+      if (!inReport(sub.row)) continue;
+      const { row, length } = sub;
+      const n = sub.count * qty;
+      const metric = row.unit === 'м';
+      rows.push({ type: 'sub', cells: [`${num}.${++m}`, row.name, row.art ?? '', metric ? size(length) : '', '',
+        row.color ?? '', row.unit ?? 'шт.', metric ? qty3(n * length / 1000) : String(n), money(sub.cost * qty)] });
+    }
+  };
   for (const d of collectDetails(db, product)) {
     pos += 1;
     const num = prefix + pos;
-    const hardware = d.part.kind >= 1000 || d.part.kind === KIND.GUIDE || DRAWER_KINDS.has(d.part.kind);
-    const cost = hardware ? { total: kitCost(db, product, d.part, d.row), edges: 0 } : partCost(db, d.part);
+    const hardware = d.part.data.fitting || d.part.kind >= 1000 || d.part.kind === KIND.GUIDE || DRAWER_KINDS.has(d.part.kind);
+    const length = d.part.data.fitting ? fittingLength(d.part) : Math.max(d.part.box.sx, d.part.box.sy, d.part.box.sz);
+    const detail = hardware ? hardwareDetail(db, product, d.part, d.row, d.part.data.fitting ? length : 0, () => length) : null;
+    const cost = detail ? { total: detail.total, edges: 0 } : partCost(db, d.part);
     const sum = cost.total * d.count;
     total += sum;
     const sized = d.row.unit !== 'шт.' && !hardware;
+    const edges = hardware ? [] : edgeList(db, d.part);
+    const dims = sized ? [size(d.gross.a), size(d.gross.b)]
+      : d.part.data.lengthAxis ? [size(length), '']
+      : DRAWER_KINDS.has(d.part.kind) ? [size(d.part.box.sx), size(d.part.box.sz)] : ['', ''];
     rows.push({
-      type: 'row', cells: [num, d.part.title || d.row.name, d.row.art ?? '', sized ? size(d.gross.a) : '', sized ? size(d.gross.b) : '', d.row.color ?? '',
-        hardware ? d.row.unit ?? 'шт.' : 'шт.', String(d.count), money(sum)],
+      type: 'row', operations: hardware ? [] : detailOperations(db, d.part, edges),
+      cells: [num, d.name, d.row.art ?? '', ...dims, d.row.color ?? '',
+        hardware ? d.row.unit ?? 'шт.' : 'шт.', d.row.unit === 'м' && d.part.data.fitting ? qty3(d.count * length / 1000) : String(d.count), money(sum)],
     });
     if (hardware) {
-      let m = 0;
-      const length = Math.max(d.part.box.sx, d.part.box.sy, d.part.box.sz);
-      const subRow = (sub, n, sum) => {
-        m += 1;
-        const metric = sub.unit === 'м';
-        rows.push({ type: 'sub', cells: [`${num}.${m}`, sub.name, sub.art ?? '', metric ? size(length) : '', '', sub.color ?? '', sub.unit ?? 'шт.', metric ? qty3(n * length / 1000) : String(n), money(sum)] });
-      };
-      for (const [code, times] of resolveSostav(db, product, d.part, d.row)) {
-        const sub = db.get(code);
-        const n = (Number.isInteger(sub.qty) ? sub.qty : 1) * times * d.count;
-        subRow(sub, n, itemCost(db, sub, length) * n);
-      }
-      for (const [code, times] of db.komplekt(d.row)) {
-        const sub = db.get(code);
-        const n = times * d.count;
-        const sum = itemCost(db, sub, length) * n;
-        total += sum;
-        subRow(sub, n, sum);
+      addMembers(num, detail.parts, d.count);
+      const light = d.part.data.fitting && profileLight(db, product, d.part, d.row, length);
+      if (light) {
+        const lightNum = prefix + ++pos;
+        const lightSum = light.total * d.count;
+        total += lightSum;
+        rows.push({ type: 'row', cells: [lightNum, light.row.name, light.row.art ?? '', size(light.length), '',
+          light.row.color ?? '', light.row.unit, String(d.count), money(lightSum)] });
+        addMembers(lightNum, light.parts, d.count);
       }
       continue;
     }
-    const edges = edgeList(db, d.part);
     const edgeSum = cost.edges * d.count;
     if (edges.length && edgeSum > 0) {
       rows.push({
@@ -120,7 +189,7 @@ export function productReport(db, product, prefix) {
     let num = '';
     if (main) {
       pos += 1;
-      num = `${product.num}-${pos}`;
+      num = prefix + pos;
       const sum = kitCost(db, product, k.part, k.row) * k.count;
       total += sum;
       rows.push({
@@ -139,7 +208,7 @@ export function productReport(db, product, prefix) {
       } else {
         pos += 1;
         total += sum;
-        rows.push({ type: 'row', cells: [`${product.num}-${pos}`, sub.name, sub.art ?? '', '', '', sub.color ?? '', 'шт.', String(n), money(sum)] });
+        rows.push({ type: 'row', cells: [prefix + pos, sub.name, sub.art ?? '', '', '', sub.color ?? '', 'шт.', String(n), money(sum)] });
       }
     }
   }
