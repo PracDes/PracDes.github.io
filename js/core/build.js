@@ -228,6 +228,39 @@ export function place(project, db, product, item, point) {
   }
 }
 
+function footprintBox(product) {
+  const rad = product.angle * Math.PI / 180;
+  const cos = Math.abs(Math.cos(rad));
+  const sin = Math.abs(Math.sin(rad));
+  return { l: product.x, r: product.x + cos * product.W + sin * product.G, b: product.y, t: product.y + product.H,
+    g: product.z, f: product.z + sin * product.W + cos * product.G };
+}
+
+// зазоры от изделия до стен комнаты и соседних изделий по сторонам l, r, g, f
+function outerGaps(project, product) {
+  const box = footprintBox(product);
+  const gaps = {};
+  for (const [side, start] of Object.entries({ l: [-1, 0], r: [1, 0], g: [0, -1], f: [0, 1] })) {
+    const dir = [...start];
+    for (let i = Math.round(product.angle / 90) % 4; i > 0; i--) dir.splice(0, 2, -dir[1], dir[0]);
+    const axis = dir[0] ? 'x' : 'z';
+    const [lo, hi] = axis === 'x' ? [box.l, box.r] : [box.g, box.f];
+    const outward = dir[0] + dir[1] > 0;
+    let gap = project.room ? (outward ? project.room[axis === 'x' ? 'W' : 'G'] - hi : lo) : Infinity;
+    if (!product.through) for (const other of project.products) {
+      if (other === product || other.through) continue;
+      const ob = footprintBox(other);
+      if (!(ob.t > box.b && ob.b < box.t)) continue;
+      const [oLo, oHi] = axis === 'x' ? [ob.l, ob.r] : [ob.g, ob.f];
+      const outside = outward ? oLo >= hi : oHi <= lo;
+      const crosses = axis === 'x' ? ob.f > box.g && ob.g < box.f : ob.r > box.l && ob.l < box.r;
+      if (outside && crosses) gap = Math.min(gap, outward ? oLo - hi : lo - oHi);
+    }
+    gaps[side] = gap;
+  }
+  return gaps;
+}
+
 function setEdges(db, product, part, code) {
   for (const s of ['f', 'l', 'r', 'b', 't']) part.edge[s] = code;
   part.edge.g = 0;
@@ -270,7 +303,10 @@ export function buildCorpus(project, db, product, form) {
   const withLegs = form.floorType === 'podium-legs';
   const kepka = form.roofType === 'kepka' ? { vylet: Number(form.kepkaFront) || 0, zad: Number(form.kepkaBack) || 0 } : null;
   const roles = () => ({ PL: product.role('PL'), PR: product.role('PR'), PB: product.role('PB'), PT: product.role('PT') });
-  const sideDepthInset = (support) => support.kr.f > 1.1 ? support.kr.f : 0;
+  const sideInset = (part, side, min) => part.kr[side] >= min ? part.kr[side] : 0;
+  // сторона корпуса вплотную к стене или соседнему изделию закрыта: кромка тонкая, отступа нет
+  const gaps = outerGaps(project, product);
+  product.closedSides = Object.keys(gaps).filter((side) => gaps[side] <= 1);
 
   if (P.floor.on && (form.floorType === 'nakl' || withLegs)) {
     const pb = corpusPanel(project, db, product, { kind: KIND.POL, group: 1, kod: P.floor.kod, title: 'Пол', role: 'PB', edge: P.floor.edge });
@@ -293,17 +329,17 @@ export function buildCorpus(project, db, product, form) {
     const own = neighbors(product, side.nb);
     side.mount.b = real(own.y1); side.mount.t = real(own.y2);
     const outer = key === 'left' ? 'l' : 'r';
-    const shift = (real(PB) ? PB.kr[outer] : 0) || (real(PT) ? PT.kr[outer] : 0);
+    const shift = product.closedSides.includes(outer) ? 0 : (real(PB) ? sideInset(PB, outer, 1.9) : 0) || (real(PT) ? sideInset(PT, outer, 1.9) : 0);
     side.box.moveSide(outer, key === 'left' ? shift : W - shift);
     const g0 = side.box.g;
     let tj = 0;
     if (real(PT)) {
-      tj = kepka ? kepka.vylet + kepka.zad : sideDepthInset(PT);
+      tj = kepka ? kepka.vylet + kepka.zad : sideInset(PT, 'f', 1.1);
       const sz = PT.box.f - g0 - tj;
       side.box.g = g0 + (kepka ? kepka.zad : 0);
       side.box.f = side.box.g + sz;
     }
-    if (real(PB) && tj === 0 && (form.floorType === 'nakl' || withLegs)) side.box.f = PB.box.f - sideDepthInset(PB);
+    if (real(PB) && tj === 0 && (form.floorType === 'nakl' || withLegs)) side.box.f = PB.box.f - sideInset(PB, 'f', 1.1);
     setEdges(db, product, side, P[key].edge);
   }
   if (P.roof.on && form.roofType === 'vkl') {

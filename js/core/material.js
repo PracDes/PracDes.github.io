@@ -1,4 +1,4 @@
-import { AXIS_SIDES, edgeSides } from './geom.js';
+import { AXIS_SIDES, EPS, SIDE_AXIS, SIDE_NB, edgeSides } from './geom.js';
 import { KIND, isPanel } from './model.js';
 
 const NACH_COLOR_KINDS = new Set([8, 9, 16, 26, 100, 101, 102]);
@@ -96,12 +96,20 @@ export function loadEdges(db, product, part) {
   const def = defaultEdges(row, product.useKromE);
   const thick = part.catalogThickness;
   const allowed = db.edgesFor(part.kind);
+  // скрытая сторона: вплотную к стене или изделию снаружи, к детали внутри
+  const hidden = (side) => {
+    if (product.closedSides.includes(side) && product.isCorpus(part)) return true;
+    const n = product.get(part.nb[SIDE_NB[side]]);
+    if (!n || n.kind < 6) return false;
+    const [lo, hi] = AXIS_SIDES[SIDE_AXIS[side]];
+    return Math.abs(side === lo ? part.box[lo] - n.box[hi] : n.box[lo] - part.box[hi]) < EPS;
+  };
   for (const side of edgeSides(part.group)) {
     part.fixKr[side] = 0;
     part.edgeKod[side] = 0;
     let code = part.edge[side];
     if (code < 0) continue;
-    if (code === 0) code = side === 'g' ? def.back : def.main;
+    if (code === 0) code = side === 'g' || hidden(side) ? def.back : def.main;
     const edgeRow = db.get(code);
     if (!edgeRow || !allowed.includes(edgeRow) || !edgeFits(edgeRow, thick)) continue;
     part.edgeKod[side] = edgeRow.kod;

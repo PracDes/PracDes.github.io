@@ -61,7 +61,7 @@ export class Product {
       W: 0, H: 0, G: 0, x: 0, y: 0, z: 0, angle: 0, count: 1,
       krepKor: '', krepNap: '', krepCr1: '', krepCr2: '', zag1: 0, zag2: 0,
       nachColor: '', firma: '', kromkaNap: 0, krColor: '', useKromE: true, podvesnoi: false,
-      roles: {}, form: null, through: false,
+      roles: {}, form: null, through: false, closedSides: [],
     }, init);
     this.parts = new Map();
     this.walls = {};
