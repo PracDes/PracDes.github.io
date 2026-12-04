@@ -16,7 +16,7 @@ export const roomItemSupported = ({ id }) => [KIND.ROOM_ELEMENT, KIND.POLKA, KIN
 export const roomElementUsesWallColor = (element) => element.kind === KIND.ROOM_ELEMENT && (!element.tag || element.tag === 'Окно');
 export const isRoomLamp = (element) => element?.tag === 'Лампочка';
 export const windowSill = (room, element) => element.sillId && room.elements?.find((part) => part.id === element.sillId);
-const SILL_TITLE = 'Подоконник';
+export const SILL_TITLE = 'Подоконник';
 
 export function roomMounts(element) {
   const mounts = {};

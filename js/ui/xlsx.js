@@ -1,4 +1,5 @@
 import { projectReport, money } from '../core/report.js';
+import { contractNumber } from '../core/contract.js';
 
 const WIDTHS = { A: 7.5, B: 60, C: 19, D: 8, E: 8, F: 20, G: 11, H: 11, I: 11, J: 11, K: 7.5, L: 9, M: 12, N: 18 };
 const THIN = { style: 'thin' };
@@ -33,10 +34,13 @@ export function buildWorkbook(app) {
     return cell;
   };
 
-  band('A', 'N', `НОМЕР ДОГОВОРА: ${project.info.number ?? ''}`, { size: 14, bold: true, align: 'center' }); y++;
-  for (const label of ['Адрес', 'Телефон', 'Контактное лицо', `Менеджер компании ___________${project.info.manager ?? ''}`,
-    `Дополнительно ___________${project.info.note ?? ''}`]) {
-    band('A', 'N', label + LINE, { size: 14, bold: true, italic: true }); y++;
+  const info = project.info ?? {};
+  const text = (...parts) => parts.filter((part) => part && part !== '_').join(' ');
+  band('A', 'N', `НОМЕР ДОГОВОРА: ${contractNumber(info)}`, { size: 14, bold: true, align: 'center' }); y++;
+  for (const [label, value] of [['Адрес', text(info.city, info.street, info.house && `д. ${info.house}`, info.flat && `кв. ${info.flat}`)],
+    ['Телефон', text(info.phone)], ['Контактное лицо', text(info.surname, info.name, info.patronymic)],
+    ['Менеджер компании', text(info.prodavec)], ['Дополнительно', text(info.note)]]) {
+    band('A', 'N', `${label} ___________${value}${LINE}`, { size: 14, bold: true, italic: true }); y++;
   }
   y++;
   const detailsHeader = () => {
@@ -87,7 +91,7 @@ export async function exportReport(app, download) {
   if (!app.project.products.length) { app.toast('В проекте нет изделий'); return; }
   try {
     const data = await buildWorkbook(app).xlsx.writeBuffer();
-    const number = String(app.project.info.number ?? '').trim().replace(/[<>:"/\\|?*\x00-\x1f]/g, ' ');
+    const number = contractNumber(app.project.info);
     download(`${number ? number + ' - ' : ''}ДЕТАЛИРОВКА.xlsx`, new Blob([data], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
   } catch (error) { app.toast(`Не удалось сформировать деталировку Excel: ${error.message}`); }
 }

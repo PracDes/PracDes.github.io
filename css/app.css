@@ -377,6 +377,23 @@ button.danger { background: var(--danger); color: #fff; }
 }
 .error { color: #ffb3b0; white-space: pre-line; margin-top: 6px; }
 
+.contract-form { width: min(400px, 90vw); display: grid; gap: 5px; }
+.contract-flags { display: grid; grid-template-columns: 1fr 1fr; gap: 3px 10px; }
+.contract-flag { display: flex; gap: 6px; align-items: center; }
+.contract-flag input { margin: 0; accent-color: var(--accent); }
+.contract-status { background: none; border: 0; color: #6fb6ff; font-weight: bold; font-size: 15px; justify-self: center; }
+.contract-status.final { color: var(--accent); }
+.contract-row { display: grid; grid-template-columns: 110px minmax(0, 1fr); gap: 4px; align-items: center; }
+.contract-numbers { grid-template-columns: 110px repeat(5, minmax(0, 1fr)); }
+.contract-captions { color: var(--muted); text-align: center; }
+.contract-numbers input { text-align: center; }
+.contract-numbers input[readonly] { color: var(--muted); }
+.contract-person { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
+.contract-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.contract-pair .contract-row { grid-template-columns: 62px minmax(0, 1fr); }
+.contract-pair .contract-row:first-child { grid-template-columns: 110px minmax(0, 1fr); }
+.contract-form h3 { margin: 6px 0 0; font-size: 13px; text-align: center; color: var(--muted); }
+
 .picker { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 3.3fr) minmax(0, 1.3fr); gap: 6px; height: min(420px, 60vh); width: min(780px, calc(var(--picker-anchor-width, 100vw) - 22px)); max-width: 92vw; }
 .anchored .picker { height: max(130px, min(340px, 32vh)); }
 .picker-modal { --picker-list: #2d2d2d; --picker-hover: #474747; --picker-selection: #245782; background: var(--panel-dark); }

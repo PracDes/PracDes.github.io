@@ -188,8 +188,12 @@ export class App extends EventTarget {
   }
 
   loadData(data) {
+    this.loadProject(Project.fromJSON(data));
+  }
+
+  loadProject(project) {
     this.mutate(() => {
-      this.project = Project.fromJSON(data);
+      this.project = project;
       restoreWindowSills(this.project);
       this.restoreDerived();
       this.activeId = this.project.products[0]?.id ?? 0;

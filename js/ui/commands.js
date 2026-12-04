@@ -1,9 +1,12 @@
-import { confirmDialog, openModal, h } from './dialogs.js';
+import { confirmDialog, h } from './dialogs.js';
 import { DRAG_STEP, rootPart } from '../core/move.js';
 import { canLockPart, KIND, POSTS } from '../core/model.js';
 import { AXIS_SIDES } from '../core/geom.js';
 import { isRoomLamp, roomAxisFixed, roomElementBox } from '../core/room.js';
 import { bindTouchGestures } from './touch.js';
+import { contractDialog } from './contract-dialog.js';
+import { exportNpProject } from '../core/np-export.js';
+import { NpImportError, importNpProject } from '../core/np-import.js';
 
 const ARROWS = {
   ArrowLeft: ['x', -1], ArrowRight: ['x', 1],
@@ -33,8 +36,28 @@ export function bindCommands(app, viewport, panels) {
     const file = fileInput.files[0];
     fileInput.value = '';
     if (!file) return;
-    try { app.loadData(JSON.parse(await file.text())); } catch { app.toast('Файл проекта не прочитан'); }
+    try {
+      const { project, skipped } = importNpProject(new Uint8Array(await file.arrayBuffer()), app.db);
+      app.loadProject(project);
+      if (skipped) app.toast(`Не загружены элементы, которых нет в веб-версии: ${skipped}`);
+    } catch (e) {
+      if (!(e instanceof NpImportError)) console.error(e);
+      app.toast(e instanceof NpImportError ? e.message : 'Файл проекта не прочитан: ' + e.message);
+    }
   });
+  const saveProject = async () => {
+    if (!app.project.room) { app.toast('В проекте нет комнаты'); return; }
+    const contract = await contractDialog(app.project.info, app.project.products.length);
+    if (!contract) return;
+    try {
+      const saved = exportNpProject(app.project, app.db, contract);
+      app.mutate(() => { app.project.info = saved.contract; });
+      download(saved.name, new Blob([saved.bytes], { type: 'application/zip' }));
+    } catch (e) {
+      console.error(e);
+      app.toast('Не удалось сохранить проект: ' + e.message);
+    }
+  };
 
   const removeProduct = async (product = app.product) => {
     if (product && await confirmDialog('Удалить изделие', `Удалить изделие «${product.num}. ${product.title}»?`)) app.removeProduct(product);
@@ -53,17 +76,8 @@ export function bindCommands(app, viewport, panels) {
   updateOutlineButton();
   const commands = {
     new: async () => { if (await confirmDialog('Новый проект', 'Текущий проект будет очищен.\nПродолжить?')) app.newProject(); },
-    save: () => download('Проект НП.json', new Blob([JSON.stringify(app.project)], { type: 'application/json' })),
+    save: saveProject,
     open: () => fileInput.click(),
-    info: () => {
-      const info = { ...app.project.info };
-      const input = (key, label) => h('label', { style: 'display:grid;gap:3px;margin-bottom:8px' }, label,
-        h('input', { type: 'text', value: info[key] ?? '', style: 'width:360px', oninput: (e) => { info[key] = e.target.value; } }));
-      openModal({
-        title: 'Данные договора', body: h('div', {}, input('number', 'Номер договора'), input('manager', 'Менеджер компании'), input('note', 'Дополнительно')),
-        buttons: [{ text: 'Отмена', action: (c) => c(null) }, { text: 'Сохранить', primary: true, action: (c) => { app.mutate(() => { app.project.info = info; }); c(true); } }],
-      });
-    },
     undo: () => app.undo(),
     redo: () => app.redo(),
     delete: () => app.deleteSelected(),

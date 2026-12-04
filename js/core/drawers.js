@@ -99,10 +99,22 @@ function drawerFront(kind, nb, thickness, fronts) {
   return Math.min(nb.z2.box.g, ...sides.map((side) => side.box.f)) - thickness;
 }
 
+const drawerBack = (nb) => Math.max(nb.z1.box.f, nb.x1.box.g, nb.x2.box.g);
+
+export function restoreDrawerFrame(db, product, drawer, side, guide) {
+  const { box } = drawer;
+  Object.assign(box, { b: side.box.b - BODY_LIFT, t: side.box.t + SIDE_DROP - BODY_LIFT, g: drawerBack(neighbors(product, drawer.nb)) });
+  const sideDepth = box.f - side.box.g;
+  let auto = null;
+  try { auto = drawerDepth(db, drawer.tag, box.g, box.f, 0); } catch (error) { if (!(error instanceof BuildError)) throw error; }
+  const fits = auto && Math.abs(auto.len - guide.box.sz) < EPS && Math.abs(auto.sideDepth - sideDepth) < EPS;
+  drawer.data.requestedDepth = fits ? 0 : Math.max(sideDepth, guide.box.sz);
+}
+
 function drawerOpening(kind, nb, thickness, fronts) {
   return {
     l: nb.x1.box.r, r: nb.x2.box.l,
-    back: Math.max(nb.z1.box.f, nb.x1.box.g, nb.x2.box.g),
+    back: drawerBack(nb),
     front: drawerFront(kind, nb, thickness, fronts),
   };
 }

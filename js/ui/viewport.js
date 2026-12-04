@@ -539,7 +539,7 @@ export class Viewport {
       this.root.add(walls);
       for (const element of room.elements ?? []) this.addRoomElement(element);
     } else { this.marker.visible = false; }
-    for (const product of project.products) {
+    for (const product of editing ? [activeProduct] : project.products) {
       const group = new THREE.Group();
       setProductTransform(group, product);
       this.productGroups.set(product.id, group);

@@ -87,7 +87,7 @@ export class Project {
     this.room = null;
     this.products = [];
     this.nextId = 1;
-    this.info = { number: '', note: '' };
+    this.info = null;
   }
 
   newId() { return this.nextId++; }
@@ -157,7 +157,7 @@ export class Project {
   static fromJSON(data) {
     const project = new Project();
     project.room = data.room ?? null;
-    project.info = data.info ?? project.info;
+    project.info = data.info ?? null;
     project.nextId = data.nextId ?? 1;
     for (const pd of data.products ?? []) {
       const { parts, walls, ...rest } = pd;
