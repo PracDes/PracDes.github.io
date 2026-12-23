@@ -1,3 +1,4 @@
+import { SIDE_LABEL } from '../core/geom.js';
 import { projectReport, money } from '../core/report.js';
 import { contractNumber } from '../core/contract.js';
 
@@ -84,6 +85,25 @@ export function buildWorkbook(app) {
     totalRow('СТОИМОСТЬ МАТЕРИАЛА', `${money(block.total)} руб.`);
   }
   totalRow('ИТОГО: ', `${money(report.total)} руб.`, 'FFFF0000');
+  function drillingSheet(key, title, conflicts = false) {
+    const ops = report.blocks.flatMap(block => (block[key] ?? []).map(row => ({ product: block.product, row })));
+    if (!ops.length) return;
+    if (conflicts) band('A', 'N', 'Внимание: операции с конфликтами не включены в присадку и её стоимость. См. лист «Конфликты присадки».',
+      { bold: true, color: 'FF9C5700' });
+    const sheet = wb.addWorksheet(title, { views: [{ state: 'frozen', ySplit: 1 }] });
+    sheet.columns = [
+      ['№ изделия', 12], ['Изделие', 28], ['ID детали', 12], ['Деталь', 32], ['Грань', 12],
+      ['U, мм', 12], ['V, мм', 12], ['Ø, мм', 12], ['Глубина, мм', 16], ['Сквозное', 12], ['Источник', 36], ['Количество', 15],
+      ...(conflicts ? [['Причина исключения', 60]] : []), ['Позиция', 14],
+    ].map(([header, width]) => ({ header, width }));
+    sheet.getRow(1).font = { bold: true };
+    sheet.autoFilter = conflicts ? 'A1:N1' : 'A1:M1';
+    for (const { product, row } of ops) sheet.addRow([product.num, product.title, row.partId, row.title,
+      SIDE_LABEL[row.face] ?? row.face, row.u, row.v, row.diameter, row.depth, row.through ? 'Да' : 'Нет',
+      row.source ?? (row.manual ? 'Вручную' : ''), row.qty, ...(conflicts ? [row.reason] : []), row.position ?? '']);
+  }
+  drillingSheet('drilling', 'Присадка');
+  drillingSheet('drillingConflicts', 'Конфликты присадки', true);
   return wb;
 }
 

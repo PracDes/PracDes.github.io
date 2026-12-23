@@ -1,3 +1,4 @@
+import { remapDrilling } from './drilling-state.js';
 import { Box, sideMap, SIDES, GROUP_THICK_AXIS } from './geom.js';
 
 export const KIND = {
@@ -118,6 +119,7 @@ export class Project {
       if (data.door && data.leaf) data.leaf = remap(data.leaf);
       if (data.yglybBy) data.yglybBy = data.yglybBy.map(remap);
       if (data.linked) data.linked = data.linked.map(remap);
+      if (data.drilling) data.drilling = remapDrilling(data.drilling, id => ids.get(id));
       return new Part({ ...part, id: remap(part.id), parent: remap(part.parent), children: part.children.map(remap),
         nb: remapEntries(part.nb), stenDver: remap(part.stenDver) });
     };
@@ -140,14 +142,7 @@ export class Project {
   }
 
   removePart(product, part) {
-    product.parts.delete(part.id);
-    for (const id of [...part.children, ...(part.data.linked ?? [])]) {
-      const linked = product.get(id);
-      if (linked) this.removePart(product, linked);
-    }
-    const parent = part.parent && product.get(part.parent);
-    if (parent) parent.children = parent.children.filter((childId) => childId !== part.id);
-    for (const [role, id] of Object.entries(product.roles)) if (id === part.id) delete product.roles[role];
+    removePart(product, part);
   }
 
   toJSON() {
@@ -168,4 +163,16 @@ export class Project {
     }
     return project;
   }
+}
+
+
+export function removePart(product, part) {
+  product.parts.delete(part.id);
+  for (const id of [...part.children, ...(part.data.linked ?? [])]) {
+    const linked = product.get(id);
+    if (linked) removePart(product, linked);
+  }
+  const parent = part.parent && product.get(part.parent);
+  if (parent) parent.children = parent.children.filter((childId) => childId !== part.id);
+  for (const [role, id] of Object.entries(product.roles)) if (id === part.id) delete product.roles[role];
 }

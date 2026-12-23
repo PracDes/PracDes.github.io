@@ -8,10 +8,12 @@ import { partCost, netSize } from '../core/price.js';
 import { isFullyLocked, isPanel } from '../core/model.js';
 import { DEFAULT_WALL_COLOR, ROOM_DIMENSION, roomAxisFixed, roomElementBox, roomElementUsesWallColor,
   roomItemSpec, roomItemSupported, roomKrepContext, roomMounts } from '../core/room.js';
-import { fittingCost, projectTotal } from '../core/report.js';
+import { fittingCost, projectReport } from '../core/report.js';
 import { doorOptions, defaultDoorConfig, doorOpeningFromParts, OVERLAYS, HANDLE_POS } from '../core/doors.js';
 import { startRoomTool, TOOLS } from './tools.js';
 import { productSettingsDialog } from './product-settings.js';
+import { drillingDialog } from './drilling-dialog.js';
+import { canDrill } from '../core/drilling.js';
 
 const $ = (id) => document.getElementById(id);
 const LO_SIDES = new Set(['l', 'b', 'g']);
@@ -305,7 +307,10 @@ export class Panels {
     status.textContent = app.placement ? 'Установка макета.' : dimensions;
     status.classList.toggle('busy', Boolean(app.placement));
     status.title = status.textContent;
-    $('price-info').textContent = app.project.products.length ? `Стоимость проекта: ${money(projectTotal(app.db, app.project))} руб.` : '';
+    const report = projectReport(app.db, app.project);
+    const conflicts = report.blocks.reduce((n, b) => n + b.drillingConflicts.length, 0);
+    $('price-info').textContent = app.project.products.length ? `Стоимость проекта: ${money(report.total)} руб.` +
+      (conflicts ? ` ⚠ Исключено отверстий: ${conflicts}` : '') : '';
   }
 
   drawCatalog() {
@@ -528,7 +533,8 @@ export class Panels {
         `Площадь: ${(net.a * net.b / 1e6).toLocaleString('ru-RU', { maximumFractionDigits: 3 })} м²`) : null,
       ...this.mountControls(selectedMountPart, () => ({ product, part: selectedMountPart }),
         () => !app.editingRoom && app.product === product && app.selectedMountPart === selectedMountPart),
-      isPanel(part) ? h('div', { class: 'rp-sub', style: 'margin-top:4px' }, `Деталь без кромки: ${Math.round(net.a * 10) / 10} × ${Math.round(net.b * 10) / 10}`) : null,
+      canDrill(part) ? h('button', { type: 'button', class: 'rp-drilling', ariaHasPopup: 'dialog',
+        title: 'Открыть карту отверстий выбранной панели', onclick: () => drillingDialog(app, app.selected) }, 'Показать присадку') : null,
       limitsTable,
       edgeRows.length ? h('div', { class: 'rp-head' }, 'Кромка') : null, ...edgeRows,
       h('div', { class: 'rp-head' }, 'Стоимость детали'),

@@ -3,6 +3,8 @@ export const OPPOSITE = { l: 'r', r: 'l', b: 't', t: 'b', g: 'f', f: 'g' };
 export const SIDE_AXIS = { l: 'x', r: 'x', b: 'y', t: 'y', g: 'z', f: 'z' };
 export const SIDE_NB = { l: 'x1', r: 'x2', b: 'y1', t: 'y2', g: 'z1', f: 'z2' };
 export const AXIS_SIDES = { x: ['l', 'r'], y: ['b', 't'], z: ['g', 'f'] };
+const FACE_AXES = { x: ['z','y'], y: ['x','z'], z: ['x','y'] };
+export const faceAxes = face => [...FACE_AXES[SIDE_AXIS[face]]];
 export const GROUP_THICK_AXIS = { 0: 'z', 1: 'y', 2: 'x' };
 export const SIDE_LABEL = { l: 'Лево', r: 'Право', b: 'Низ', t: 'Верх', g: 'Зад', f: 'Перед' };
 

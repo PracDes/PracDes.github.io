@@ -11,7 +11,8 @@ export function parseIdList(text) {
 }
 
 export class Db {
-  constructor({ meta, keys, rows }) {
+  constructor({ meta, keys, rows, drilling = {} }) {
+    this.drilling = drilling;
     this.meta = meta;
     this.letter = meta.productTip[0];
     this.rows = rows.map((r) => {

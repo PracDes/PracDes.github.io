@@ -1,4 +1,6 @@
 import * as THREE from '../../vendor/three.module.min.js';
+import { drillingForProduct } from '../core/drilling.js';
+import { drillingMarks } from './drilling-marks.js';
 import { OrbitControls } from '../../vendor/OrbitControls.js';
 import { OPENING_SUPPORTS, opening } from '../core/opora.js';
 import { placementNeighbors, productCursorWheelDelta } from '../core/build.js';
@@ -114,6 +116,7 @@ export class Viewport {
     this.doorVisibility = null;
     this.hiddenDoorZones = new Set();
     this.showWalls = true;
+    this.showDrilling = true;
     this.boundaryColor = 0;
     this.partOutlineIndex = loadPartOutlineIndex();
     this.textures = new Map();
@@ -546,6 +549,7 @@ export class Viewport {
       group.userData.productId = product.id;
       const active = product.id === app.activeId;
       const showDoors = this.doorsVisible(product);
+      const drillMap = this.showDrilling ? drillingForProduct(app.db, product) : null;
       for (const part of product.parts.values()) {
         if (part.kind < 6 || part.hidden || part.data.invisible) continue;
         if (hidesWithDoors(part) && (!showDoors || (active && this.hiddenDoorZones.has(part.parent)))) continue;
@@ -560,6 +564,8 @@ export class Viewport {
         outline.renderOrder = 1;
         mesh.userData = { partId: part.id, productId: product.id, baseMaterial: mat };
         mesh.add(outline);
+        const marks = drillingMarks(part, drillMap?.get(part.id));
+        if (marks) mesh.add(marks);
         group.add(mesh);
         this.partHits.push(mesh);
         if (active) this.meshes.set(part.id, mesh);

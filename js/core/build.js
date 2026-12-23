@@ -4,6 +4,7 @@ import { findNeighbors, opora, neighbors, OPENING_SUPPORTS } from './opora.js';
 import { applyMaterial, loadEdges, applyEdges, frontEdgeInset } from './material.js';
 import { loadKrep } from './krep.js';
 import { reflowDrawers } from './drawers.js';
+import { pruneDetachedDrilling } from './drilling-mounts.js';
 
 export const KREP_PAZ = 19489;
 export const KREP_CHETVERT = 22934;
@@ -101,6 +102,7 @@ export function relayout(db, product, options) {
   }
   reflowDrawers(db, product, options);
   for (const part of product.parts.values()) if (part.kind >= 6) refresh(db, product, part);
+  pruneDetachedDrilling(db, product);
 }
 
 export function catalogSizeLimits(item) {

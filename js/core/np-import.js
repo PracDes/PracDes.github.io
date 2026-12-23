@@ -10,6 +10,9 @@ import { ROOM_WALLS, SILL_TITLE, isRoomLamp } from './room.js';
 import { parseContract } from './contract.js';
 import { SIDE_KEY, decodeText, fromTColor, readPart, readProduct, splitLines } from './np-format.js';
 
+import { readNativeDrilling } from './np-drilling.js';
+import { remapDrilling } from './drilling-state.js';
+
 const MM = 1000;
 const ROOM_WALL_COUNT = 6;
 const SERVICE = new Set([39, 66, 300, KIND.DOOR_SET]);
@@ -68,6 +71,7 @@ function partInit(db, rec, origin) {
   const krep = sideMap(() => 0);
   const mount = sideMap(() => false);
   const grab = sideMap(() => -1);
+  const prip = {};
   const ftex = sideMap(() => 0);
   const edge = sideMap(() => 0);
   for (const side of SIDES) {
@@ -76,6 +80,7 @@ function partInit(db, rec, origin) {
     krep[side] = Math.max(0, rec.int(`GM${S}`));
     const g = rec.num(`Grab${S}`);
     grab[side] = g === -1 ? -1 : mm(g);
+    if (rec.num(`Prip${S}`)) prip[side] = mm(rec.num(`Prip${S}`));
     ftex[side] = mm(rec.num(`FTex${S}`));
     const kromka = rec.int(`${S}Kromka`);
     edge[side] = rec.num(`Kr${S}`) > 0 && kromka > 0 ? kromka : -2;
@@ -85,7 +90,7 @@ function partInit(db, rec, origin) {
     color: db.get(kod)?.color ?? rec.text('BDColor'), box: boxOf(rec, origin), mount, krep, grab, ftex, edge,
     edgeForce: sideMap((side) => edge[side] > 0), min: limits(rec, 'Min'), max: limits(rec, 'Max'),
     casper: rec.int('Casper') < 0 && !isHinge({ kind }), hidden: rec.bool('Hide'), qty: Math.max(1, rec.int('Kol_vo')),
-    excluded: rec.int('NoOtchet') === 1, data: {},
+    excluded: rec.int('NoOtchet') === 1, data: { ...(rec.bool('NoKrat') ? {noKrat:true} : {}), ...(rec.bool('KrepClr_Rev') ? {reverseDrillColors:true} : {}), ...(rec.int('KrPol') === 1 ? { krPol: 1 } : {}), ...(Object.keys(prip).length ? {prip} : {}) },
   };
 }
 
@@ -115,7 +120,8 @@ class ProductImport {
   }
 
   add(rec, extra = {}) {
-    const part = new Part({ ...partInit(this.db, rec, this.origin), ...extra, id: this.project.newId() });
+    const init = partInit(this.db, rec, this.origin);
+    const part = new Part({ ...init, ...extra, data: { ...init.data, ...extra.data }, id: this.project.newId() });
     this.product.parts.set(part.id, part);
     this.ids.set(rec.int('CountNum'), part.id);
     return part;
@@ -187,7 +193,7 @@ class ProductImport {
     for (const kid of doorParts) {
       const kind = kid.int('ID');
       const part = this.add(kid, kind === KIND.ZAD ? { title: 'Фасад двери', stenDver: -9 } : { stenDver: -1 });
-      part.data = { door: true };
+      part.data = { ...part.data, door: true };
       if (kind === KIND.ZAD) {
         part.min.z = part.max.z = part.box.sz;
         leaves.push(part);
@@ -274,7 +280,7 @@ class ProductImport {
     for (const part of kids.filter(isHinge)) {
       const side = part.mount.r && !part.mount.l ? 'r' : 'l';
       const leaf = leaves.reduce((best, item) => !best || Math.abs(item.box.cx - part.box.cx) < Math.abs(best.box.cx - part.box.cx) ? item : best, null);
-      part.data = { door: true, support: supports[side]?.id, leaf: leaf?.id };
+      part.data = { ...part.data, door: true, support: supports[side]?.id, leaf: leaf?.id };
     }
     const leaf = leaves[0];
     const vertical = handle && leaf && (handle.box.cy > leaf.box.cy + leaf.box.sy / 4 ? 'T' : handle.box.cy < leaf.box.cy - leaf.box.sy / 4 ? 'B' : '');
@@ -359,6 +365,7 @@ export function importNpProject(bytes, db) {
   if (wallColor) project.room.wallColor = wallColor;
   let skipped = 0;
   const elements = [];
+  const warnings = new Set();
   for (const rec of parts) {
     if (rec.int('Skaf') !== 0 || rec.int('ID') < 0 || SERVICE.has(rec.int('ID'))) continue;
     if (ROOM_KINDS.has(rec.int('ID'))) elements.push(roomElement(project, rec));
@@ -367,7 +374,37 @@ export function importNpProject(bytes, db) {
   project.room.elements = linkRoomElements(elements);
   for (const [index, k] of [...products].filter(([i]) => i > 0)) {
     const records = parts.filter((rec) => rec.int('Skaf') === index && rec.int('Pol') !== 0);
-    skipped += new ProductImport(db, project, k, records).skipped;
+    const imported = new ProductImport(db, project, k, records);
+    skipped += imported.skipped;
+    const saved = file(`web-drilling-${index}.json`);
+    const native = new Map(), nativeCounts = new Map();
+    if (records.some(rec => rec.int('ID')===39)) warnings.add('Крепёж Delphi пересчитан по каталогу. Индивидуальные изменения его схем не перенесены.');
+    if (saved) {
+      let states;
+      try { states = JSON.parse(saved.join('\n')); } catch { throw new NpImportError('Повреждены данные присадки Web'); }
+      if (!Array.isArray(states)) throw new NpImportError('Некорректные данные присадки Web');
+      for (const entry of states) {
+        if (!Array.isArray(entry) || entry.length!==2 || !Number.isSafeInteger(entry[0]) || native.has(entry[0]))
+          throw new NpImportError('Некорректная запись присадки Web');
+        const part = imported.product.get(imported.ids.get(entry[0]));
+        const state = remapDrilling(entry[1], id => imported.ids.get(id));
+        if (!part || !state || entry[1].native!==undefined && typeof entry[1].native!=='string')
+          throw new NpImportError('Повреждены данные присадки Web для детали №'+entry[0]);
+        if (isHinge(part) && Object.keys(state.groups ?? {}).length)
+          warnings.add('Проверьте петли. В этом архиве положения крепежа и отверстий заданы раздельно.');
+        part.data.drilling = state;
+        native.set(entry[0],entry[1].native);
+        if(Number.isSafeInteger(entry[1].nativeManualCount) && entry[1].nativeManualCount>=0)nativeCounts.set(entry[0],entry[1].nativeManualCount);
+      }
+    }
+    for (const [num,id] of imported.ids) {
+      const part = imported.product.get(id);
+      if (!isPanel(part)) continue;
+      const text = imported.byNum.get(num).text('JPY_Kriv');
+      const result = readNativeDrilling(part,text,native.get(num),nativeCounts.get(num));
+      if (result.unsupported) warnings.add('В проекте есть фигуры ЧПУ, которые Web не отображает и не считает.');
+      if (result.changed) warnings.add('Ручные отверстия изменены вне Web. Применены данные из NPP.');
+    }
   }
   const first = products.get(Math.min(...[...products.keys()].filter((i) => i > 0)));
   const contract = parseContract(file('Данные.txt') ?? [], project.products.length);
@@ -376,5 +413,5 @@ export function importNpProject(bytes, db) {
       noPremiumPack: first.bool('YpaNoPrem') });
   }
   project.info = contract;
-  return { project, skipped };
+  return { project, skipped, warnings:[...warnings] };
 }

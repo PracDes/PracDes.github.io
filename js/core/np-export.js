@@ -1,3 +1,7 @@
+import { nativeDrilling } from './np-drilling.js';
+import { drillingPlan } from './drilling.js';
+import { remapDrilling } from './drilling-state.js';
+
 import { zipSync } from 'fflate';
 import { Box, SIDE_NB, SIDES } from './geom.js';
 import { KIND, isHinge, isPanel } from './model.js';
@@ -147,6 +151,19 @@ function guideKit(db, ja, guide) {
 class ProductExport {
   constructor(db, product, index, numbering, contract) {
     Object.assign(this, { db, product, index, numbering, contract });
+    const {holes} = drillingPlan(db, product, {includeConflicts:true});
+    this.native = new Map();
+    this.nativeManualCount = new Map();
+    this.webOnly = false;
+    for (const part of product.realParts()) {
+      const data = part.data.drilling;
+      if (!data && !part.data.jpyFigures) continue;
+      const ops = holes.get(part.id);
+      this.native.set(part.id,nativeDrilling(part,ops));
+      this.nativeManualCount.set(part.id,ops?.filter(h=>h.manual && !h.reason).length ?? 0);
+      if (Object.keys(data?.groups ?? {}).length || Object.keys(data?.edits ?? {}).length ||
+          (data?.manual.length ?? 0) > (ops?.filter(h => h.manual && !h.reason).length ?? 0)) this.webOnly = true;
+    }
     const theta = -normalizeAngle(product.angle) * Math.PI / 180;
     this.frame = { x: -product.W / 2, y: product.y, z: -product.G / 2, sin: round(Math.sin(theta)), cos: round(Math.cos(theta)) };
     this.walls = Object.fromEntries(WALL_ORDER.map((side) => [side, numbering.take(product.walls[side].id)]));
@@ -223,7 +240,9 @@ class ProductExport {
       ID: part.kind, Group: part.group, Kod: part.kod, TagText: part.tag, NameText: part.name || db.get(part.kod)?.name || 'NoName',
       OtchetName: part.title || part.name, Casper: part.casper ? -1 : 0, Hide: part.hidden, Visible: !part.hidden,
       Roditel: this.ref(this.owner.get(part.id)) ?? num, StenDver: part.stenDver > 0 ? this.numbering.of(part.stenDver) ?? -1 : part.stenDver,
-      Yglyb: (part.data.yglyb ?? 0) / MM, NoOtchet: part.excluded ? 1 : 0, Kol_vo: part.qty,
+      JPY_Kriv: this.native.get(part.id) ?? '', NoKrat: !!part.data.noKrat, KrepClr_Rev: !!part.data.reverseDrillColors,
+      ...Object.fromEntries(Object.entries(part.data.prip ?? {}).map(([s,v])=>['Prip'+SIDE_KEY[s],v/MM])),
+      KrPol: part.data.krPol ?? 0, Yglyb: (part.data.yglyb ?? 0) / MM, NoOtchet: part.excluded ? 1 : 0, Kol_vo: part.qty,
       LinkNum: this.numbering.of(part.data.linked?.[0]) ?? 0, DellList: (this.attached.get(part.id) ?? []).map((child) => this.ref(child)),
       ...this.nb(part.nb),
     });
@@ -396,6 +415,7 @@ export function exportNpProject(project, db, rawContract, now = new Date()) {
   if (!project.room) throw new Error('В проекте нет комнаты');
   const contract = normalizeContract(rawContract, project.products.length, now);
   const numbering = new Numbering();
+  let webOnly = false;
   const files = {};
   const put = (name, lines) => { files[name] = encodeText(joinLines(lines)); };
   const room = roomLines(project, numbering, contract, db, now);
@@ -405,6 +425,14 @@ export function exportNpProject(project, db, rawContract, now = new Date()) {
     const exported = new ProductExport(db, product, i + 1, numbering, contract);
     put(`Проект_${i + 1}.npd`, [exported.productLine(now)]);
     put(`Проект_${i + 1}.npp`, exported.partLines());
+    const changes = [...product.realParts()].filter(p => p.data.drilling && numbering.of(p.id) != null)
+      .map(p => {
+        const state = remapDrilling(p.data.drilling, id => numbering.of(id));
+        if (!state) throw new Error('Проверьте присадку детали «'+p.title+'»');
+        return [numbering.of(p.id), {...state, native:exported.native.get(p.id), nativeManualCount:exported.nativeManualCount.get(p.id)}];
+      });
+    webOnly ||= exported.webOnly;
+    if (changes.length) put(`web-drilling-${i + 1}.json`, [JSON.stringify(changes)]);
   });
   const units = project.products.reduce((sum, product) => sum + product.count, 0);
   put('Данные.txt', contractLines(contract, {
@@ -413,5 +441,5 @@ export function exportNpProject(project, db, rawContract, now = new Date()) {
   }));
   for (const name of EMPTY_FILES) files[name] = new Uint8Array();
   const folder = contractFolder(contract);
-  return { contract, folder, name: folder + '.zip', bytes: zipSync(files) };
+  return { contract, folder, webOnly, name: folder + '.zip', bytes: zipSync(files) };
 }

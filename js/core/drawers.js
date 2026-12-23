@@ -1,4 +1,5 @@
-import { Box, EPS, handleSize } from './geom.js';
+import { Box, EPS, handleSize, sideMap } from './geom.js';
+import { handleMounts } from './krep.js';
 import { isFullyLocked, isPanel, KIND } from './model.js';
 import { neighbors, opora } from './opora.js';
 import { placementNeighbors, relayout, BuildError } from './build.js';
@@ -302,7 +303,10 @@ export function reflowDrawers(db, product, { keepInvalidDrawers = false } = {}) 
     }
     for (const child of children) {
       if (boxes[child.title]) child.box = boxes[child.title];
-      if (child.kind === KIND.GUIDE) Object.assign(child, { kod: guide.kod, name: guide.name });
+      if (child.kind===KIND.GUIDE && child.kod!==guide.kod) {
+        for (const side of ['l','r']) if(child.mount[side]) child.krep[side]=0;
+        Object.assign(child,{kod:guide.kod,name:guide.name});
+      }
     }
   }
 }
@@ -423,17 +427,18 @@ export function createDrawer(project, db, product, item, point) {
   const facade = board(`Фасад (${kit.name})`, facadeBox, 0, { edgeForce: { l: true, r: true, b: true, t: true, g: false, f: false } });
   if (handle) {
     if (handle.objTip?.startsWith('Торцевая ручка')) facade.edge.t = -2;
-    child({ kind: KIND.HANDLE, group: 1, kod: handle.kod, name: handle.name, color: handle.color,
+    child({ kind: KIND.HANDLE, group: 1, mount:handleMounts(handle), kod: handle.kod, name: handle.name, color: handle.color,
       title: handle.name, casper: true, box: handleBox });
   }
   const bottomRow = THIN_BOTTOM.has(tag) ? db.byPos(KIND.POL).find((row) => row.name === 'ХДФ 4мм' && row.t === 4) : panel;
   const boxes = drawerBoxes({ b, l, r, bodyFront, len, gt, gh, t, sideDepth, bodyHeight, tag }, bottomRow?.t ?? 0);
   for (const title of ['Левая направляющая', 'Правая направляющая']) {
-    child({ kind: KIND.GUIDE, group: 1, kod: guide.kod, name: guide.name, title, excluded: true, casper: true, box: boxes[title] });
+    const mount=sideMap(s=>s===(title==='Левая направляющая'?'l':'r'));
+    child({ kind: KIND.GUIDE, group: 1, mount, kod: guide.kod, name: guide.name, title, excluded: true, casper: true, box: boxes[title] });
   }
   const edgeAll = { edgeForce: { l: false, r: false, b: true, t: true, g: true, f: true } };
   board('Левая боковина', boxes['Левая боковина'], 2, { ...edgeAll, mount: { l: false, r: false, b: false, t: false, g: false, f: true }, krep: { l: KREP_NONE, r: 0, b: 0, t: 0, g: 0, f: KREP_BOX_FRONT } });
-  board('Правая боковина', boxes['Правая боковина'], 2, { ...edgeAll, mount: { l: false, r: false, b: false, t: false, g: false, f: true }, krep: { l: 0, r: KREP_NONE, b: 0, t: 0, g: 0, f: KREP_BOX_FRONT } });
+  board('Правая боковина', boxes['Правая боковина'], 2, { ...edgeAll, data: { drawer: true, krPol: 1 }, mount: { l: false, r: false, b: false, t: false, g: false, f: true }, krep: { l: 0, r: KREP_NONE, b: 0, t: 0, g: 0, f: KREP_BOX_FRONT } });
   const wallMount = { mount: { l: true, r: true, b: false, t: false, g: false, f: false } };
   board('Задняя стенка', boxes['Задняя стенка'], 0, wallMount);
   if (WITH_FRONT_WALL.has(tag)) board('Передняя стенка', boxes['Передняя стенка'], 0, wallMount);

@@ -49,12 +49,17 @@ kbd { float: right; margin-left: 18px; color: var(--muted); font: inherit; }
 #price-info { margin-left: auto; padding: 0 12px; font-weight: bold; }
 
 #actionbar, #product-actions, #panel-actions { display: flex; align-items: center; gap: 1px; }
-#actionbar { flex: none; height: 33px; background: var(--panel); }
+#actionbar { flex: none; min-height: 33px; flex-wrap: wrap; background: var(--panel); }
 #actionbar button { display: grid; place-items: center; width: 32px; height: 28px; background: transparent; border: 1px solid transparent; padding: 0; }
 #actionbar img { display: block; width: 22px; height: 22px; }
 #actionbar :is([data-turn],#product-move,#part-outline) img { filter: brightness(0) invert(.9); }
 #actionbar button:not(:disabled):is(:hover, .active) { background: var(--btn); border-color: var(--line); filter: none; }
 #actionbar button:disabled { opacity: .36; }
+#drilling-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin: 2px 6px; }
+#actionbar #show-part-drilling { width: auto; padding: 0 8px; background: var(--panel-dark); color: var(--text); border-color: var(--line); }
+#drilling-actions label { display: flex; align-items: center; gap: 3px; cursor: pointer; white-space: nowrap; }
+#drilling-marks { margin: 0; accent-color: var(--accent); }
+.rp-drilling { width: 100%; }
 
 #workspace { flex: 1; display: flex; min-height: 0; }
 #left { width: var(--left-width); flex: none; background: var(--panel); display: flex; flex-direction: column; padding: 6px; gap: 6px; min-height: 0; }
@@ -430,3 +435,132 @@ button.danger { background: var(--danger); color: #fff; }
 
 #toast { position: fixed; left: 50%; bottom: 34px; transform: translateX(-50%); background: #222; color: #fff; padding: 8px 14px; border: 1px solid var(--accent); z-index: 60; max-width: 70vw; white-space: pre-line; opacity: 0; pointer-events: none; transition: opacity .2s; }
 #toast.show { opacity: 1; }
+
+/* Form16 (96 DPI): 584 × 705 client area. The scrollable bitmap has its own origin. */
+#modal-root:has(> .drilling-dialog:only-child) { background:transparent;pointer-events:none; }
+.modal.drilling-dialog {
+  position:fixed;left:0;top:0;width:min(586px,100vw);height:min(737px,100dvh);
+  min-width:min(586px,100vw);min-height:min(350px,100dvh);max-width:100vw;max-height:100dvh;
+  resize:both;overflow:hidden;background:white;color:black;font:13px/1.15 Calibri,Arial,sans-serif;
+  box-shadow:0 3px 14px #0004;border:1px solid #808080;
+}
+.drilling-dialog > header { flex:0 0 30px;padding:0 0 0 8px;background:#fff;color:#161616;font:13px 'Segoe UI',sans-serif;user-select:none;touch-action:none; }
+.drilling-dialog > header > span {margin-right:auto;}
+.drilling-dialog > header button { width:42px;height:29px;font-size:17px;border:none; }
+.modal.drilling-dialog.maximized {inset:0!important;width:100vw!important;height:100dvh!important;resize:none;}
+.modal.drilling-dialog.minimized {inset:auto auto 0 0!important;min-width:0;width:235px!important;height:32px!important;min-height:0;resize:none;}
+.drilling-dialog.minimized > :not(header) {display:none;}
+.drilling-dialog > .body { display:flex;flex:1;min-height:0;padding:0;overflow:hidden; }
+.drilling-dialog > footer { flex:0 0 35px;padding:0;background:#fff; }
+.drilling-dialog :is(input,select) { background:#fff;color:black;border:1px solid #808080;border-radius:0;font:inherit; }
+.drilling-dialog button { border:1px solid #808080;background:white;color:black;border-radius:0;font:inherit;min-width:0;margin:0;padding:0 3px; }
+.drilling-dialog button:disabled {color:#767676;cursor:default;}
+.drilling-dialog button:focus-visible,.drilling-dialog input:focus-visible { outline:2px solid #2164a7;outline-offset:-2px; }
+.drill-content { width:100%;min-width:0;position:relative;display:grid;grid-template-rows:83px auto minmax(0,1fr) 30px; }
+.drill-toolbar { grid-row:1;position:relative;min-width:0;border:1px solid #808080;background:#fff; }
+.drill-distances {position:absolute;left:40px;top:7px;display:grid;row-gap:4px;}
+.drill-coord-row {display:grid;grid-template-columns:94px 89px 67px 102px 67px;align-items:center;height:21px;}
+.drill-coord-row strong {color:#696969;font:11px Tahoma,sans-serif;}
+.drill-coord-row label {display:flex;align-items:center;justify-content:flex-end;gap:4px;}
+.drill-coord-row label span {white-space:nowrap;}
+.drill-coord-row b {position:relative;font-weight:normal;}
+.drill-coord-row input,.drill-zoom input {width:50px;height:21px;text-align:center;padding:0 2px;appearance:textfield;}
+.drill-coord-row input::-webkit-inner-spin-button,.drill-zoom input::-webkit-inner-spin-button {appearance:none;}
+.drill-coord-row input:disabled {color:#666;opacity:1;}
+.drill-coord-row i {position:absolute;top:2px;left:2px;width:6px;height:6px;background:gray;pointer-events:none;}
+.drill-coord-row input[data-grid=true]+i {background:lime;}
+.drill-undo,.drill-zoom,.drill-export,.drill-print,.drill-modes {position:absolute;}
+.drill-toolbar .drill-undo {left:6px;top:8px;width:29px;height:46px;background:#e3e3e3;font-size:17px;}
+.drill-zoom {display:flex;align-items:center;gap:4px;right:32px;top:7px;}
+.drill-zoom input {width:48px;}
+.drill-export {right:32px;top:32px;width:73px;height:21px;}
+.drill-toolbar .drill-print {right:9px;top:7px;width:21px;height:46px;background:#eee;}
+.drill-modes {left:5px;right:9px;bottom:0;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) 96px 96px;height:21px;}
+.drill-modes>* {border:1px solid #808080;text-align:center;align-content:center;white-space:nowrap;}
+.drill-modes :is(.drill-standard,[aria-expanded=true]) {background:#92d050;}
+.drill-work { grid-row:3;display:flex;min-height:0;min-width:0;position:relative;overflow:hidden;background:white; }
+.drilling-sheet {flex:1 1 0;min-width:0;min-height:0;overflow:auto;overflow-anchor:none;overscroll-behavior:contain;margin:15px 0 0 15px;padding-left:3px;background:white;}
+.drilling-sheet-svg {display:block;max-width:none;touch-action:none;user-select:none;}
+.drilling-sheet-svg * {pointer-events:none;}
+.drill-axis {position:absolute;pointer-events:none;background:black;height:1px;font:11px Calibri,Arial,sans-serif;}
+.drill-axis::after {content:"";position:absolute;right:0;top:-3px;width:6px;height:6px;border:solid black;border-width:1px 1px 0 0;transform:rotate(45deg);}
+.drill-axis i {position:absolute;background:white;font-style:normal;white-space:nowrap;}
+.drill-axis-x {left:3px;top:8px;width:247px;}
+.drill-axis-x i {left:47px;top:-6px;}
+.drill-axis-y {left:7px;top:2px;width:228px;transform-origin:top left;transform:rotate(90deg);}
+.drill-axis-y i {left:7px;top:-5px;transform:rotate(180deg);width:174px;text-align:center;}
+.drill-cnc {box-sizing:border-box;flex:0 0 202px;min-width:0;z-index:1;overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;border-left:3px solid #f0f0f0;background:white;font:13px Calibri,Arial,sans-serif;color:#000;}
+.drill-cnc[hidden],.drill-cnc [hidden] {display:none!important;}
+.drill-cnc .cnc-heading {margin:16px 0 0;height:19px;text-align:center;font-size:19px;line-height:19px;}
+.drill-cnc :is(.cnc-fields,.cnc-offset,.cnc-actions,.cnc-extra) {position:relative;overflow:hidden;}
+.drill-cnc :is(.cnc-fields,.cnc-offset,.cnc-actions,.cnc-extra)>* {position:absolute;box-sizing:border-box;}
+.drill-cnc :is(button,input,select) {box-sizing:border-box;margin:0;font:inherit;}
+.drill-cnc button {border:1px solid #adadad;background:#e1e1e1;padding:0 2px;color:#000;}
+.drill-cnc button:enabled:hover {background:#e5f1fb;border-color:#0078d7;}
+.drill-cnc :is(input:not([type=checkbox]),select) {border:1px solid #7a7a7a;padding:0 2px;}
+.drill-cnc select {background:#fff;text-align:start;}
+.drill-cnc .cnc-field {display:flex;align-items:center;justify-content:flex-end;gap:4px;}
+.drill-cnc .cnc-field input {width:59px;height:23px;text-align:center;}
+.drill-cnc .cnc-pocket {bottom:0;left:24px;height:17px;display:flex;align-items:center;gap:4px;}
+.drill-cnc .cnc-mouse {white-space:normal;padding:3px 6px;background:#fff;border:1px solid #808080;line-height:16px;}
+.drill-cnc .cnc-mouse[aria-pressed=true] {background:#92d050;}
+.drill-cnc .cnc-more,.drill-cnc .cnc-group-title {border:0;background:#fff;text-align:center;}
+.drill-cnc .cnc-more {left:0;top:188px;width:100%;height:23px;font-size:16px;}
+.drill-cnc .cnc-group-title {color:#808080;}
+.drill-cnc .cnc-mini input {width:100%;height:100%;text-align:center;}
+.drill-cnc .cnc-mini span {position:absolute;right:calc(100% + 3px);top:3px;white-space:nowrap;}
+.drill-cnc .cnc-offset span {line-height:25px;}
+.drill-inspector { flex:0 0 202px;min-width:0;overflow:auto;border-left:1px solid #808080;background:white;padding:5px; }
+.drill-inspector[hidden],.drill-warning[hidden] {display:none;}
+.drill-inspector h3 { font-size:1em; margin:0 0 6px; }
+.drill-inspector > label { display:block; margin-bottom:5px; }
+.drill-inspector select { display:block; width:100%; }
+.drill-fields { display:grid; grid-template-columns:1fr 1fr; gap:4px; padding:7px 0; }
+.drill-fields input:not([type="checkbox"]) { width:100%; }
+.drill-check { grid-column:1/-1; }
+.drill-group { margin:8px 0; border:1px solid #bcc6cb; }
+.drill-group button { margin:2px 3px 2px 0; }
+.drill-actions {display:flex;flex-wrap:wrap;gap:3px;}
+.drill-options { grid-row:4;display:flex;align-items:center;padding:0 3px;background:white; }
+.drill-options label {display:flex;align-items:center;gap:4px;white-space:nowrap;}
+.drill-options label:first-child {width:221px;}
+.drill-options input {margin:0;}
+.drill-status { position:absolute;bottom:32px;left:18px;max-width:calc(100% - 25px);padding:2px 4px;background:#fffff0;color:#333;border:1px solid #aaa;pointer-events:none; }
+.drill-status:empty {display:none;}
+.drill-status.is-hint {width:1px;height:1px;overflow:hidden;clip-path:inset(50%);border:0;padding:0;}
+.drill-warning { grid-row:2;color:#583b09;background:#fff2ce;padding:3px 8px; }
+.drill-footer { display:grid;grid-template-columns:110px 110px minmax(0,1fr) 128px;width:100%; }
+.drill-footer button {font-size:15px;line-height:1;}
+.drill-context { position:absolute; z-index:2; display:grid; min-width:155px; border:1px solid #777; background:white; box-shadow:0 3px 12px #0003; padding:3px; }
+.drill-context button { text-align:left; border:none; background:white; }
+.drill-context button:hover { background:#dcebf3; }
+@media(max-width:583px){
+ .modal.drilling-dialog {width:100vw;}
+ .drill-content {grid-template-rows:115px auto minmax(0,1fr) 30px;}
+ .drill-distances {left:35px;right:2px;}
+ .drill-coord-row {grid-template-columns:minmax(58px,1fr) repeat(4,minmax(0,1fr));}
+ .drill-coord-row input {width:clamp(25px,8vw,50px);}
+ .drill-coord-row label {gap:1px;}
+ .drill-zoom {left:40px;right:auto;top:61px;} .drill-export {left:144px;right:auto;top:61px;} .drill-toolbar .drill-print {left:224px;right:auto;top:61px;height:21px;}
+ .drill-modes {left:0;right:0;grid-template-columns:1fr 1.4fr .7fr .5fr;}
+ .drill-modes>* {font-size:11px;white-space:normal;}
+ .drill-footer {grid-template-columns:17% 18% 1fr 21%;}
+ .drill-footer button {font-size:12px;}
+ .drill-options label {font-size:11px;} .drill-options label:first-child {width:auto;margin-right:8px;}
+ .drill-cnc,.drill-inspector {position:absolute;top:0;right:0;bottom:0;width:min(202px,70%);}
+}
+@media screen and (max-height:490px) {
+ .drilling-dialog > .body { overflow:auto; }
+ .drill-content { flex:none; height:max(100%,390px); }
+}
+@media print {
+ html:has(.drilling-dialog), body:has(.drilling-dialog) { display:block; height:auto; overflow:visible; }
+ body:has(.drilling-dialog) > :not(#modal-root) { display:none!important; }
+ #modal-root:has(.drilling-dialog) { display:block; position:static; background:white; }
+ #modal-root > .drilling-dialog { display:block;position:static;inset:auto!important;overflow:visible;resize:none;box-shadow:none;width:100%!important;height:auto!important;min-width:0;min-height:0;max-width:none;max-height:none;border:none; }
+ .drill-cnc,.drilling-sheet-svg [data-cnc-anchors] {display:none!important;}
+  .drilling-dialog > .body,.drill-content,.drill-work,.drilling-sheet { display:block; height:auto; overflow:visible; }
+ .drilling-dialog > header { background:white; border:none; } .drilling-dialog header button,.drilling-dialog > footer,.drill-toolbar,.drill-inspector,.drill-options,.drill-status,.drill-context { display:none!important; }
+ .drill-axis {display:none;}
+ .drilling-dialog .drilling-sheet-svg { width:100%!important; height:auto!important; max-height:235mm; }
+}

@@ -1,4 +1,5 @@
-import { SIDES, SIDE_NB, SIDE_AXIS } from './geom.js';
+import { SIDES, SIDE_NB, SIDE_AXIS, sideMap } from './geom.js';
+import { drillingGroupCounts } from './drilling-scheme.js';
 import { KIND, isPanel } from './model.js';
 import { itemCost } from './price.js';
 
@@ -6,6 +7,11 @@ const TYPED_KINDS = new Set([6, 7, 8, 9, 16, 100, 101]);
 const DEFAULT_KREP = { type: 'Евровинт', color: 'Натуральный', zag: 23005 };
 export const ZAG_FALLBACK = 23006;
 export const canEditMounts = (part) => isPanel(part) || Boolean(part.data.fitting);
+
+export function handleMounts(row) {
+  const boring=!!row && row.objTip!=='Торцевая ручка' && !/без ручек/i.test(row.name);
+  return sideMap(s => boring && s==='g');
+}
 
 export function attachmentGap(db, side, kod, current) {
   const row = db.get(kod);
@@ -119,10 +125,15 @@ export function resolveSostav(db, product, part, row) {
   return counts;
 }
 
-export function krepCount(db, part, side) {
-  const row = db.get(part.krep[side]);
+export function krepCount(db, part, side, mount) {
+  const row = mount?.row ?? db.get(part.krep[side]);
   if (!row) return 0;
-  return Number.isInteger(row.qty) ? row.qty : 1;
+  const count = Number.isInteger(row.qty) ? row.qty : 1;
+  if (count<=0) return 0;
+  const {total,active} = mount ?? drillingGroupCounts(db,part,side);
+  if (!total) return count;
+  if (mount?.paired) return active * count;
+  return count===1 ? Number(active>0) : active;
 }
 
 export function kitCost(db, product, part, row, size = 0) {

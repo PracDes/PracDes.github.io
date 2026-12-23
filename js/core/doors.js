@@ -5,7 +5,7 @@ import { neighbors } from './opora.js';
 import { placementNeighbors, relayout, BuildError } from './build.js';
 import { isKit } from './product.js';
 import { DRAWER_KINDS, releaseDrawer, resumeDrawerCuts } from './drawers.js';
-import { loadKrep } from './krep.js';
+import { handleMounts, loadKrep } from './krep.js';
 
 const DK = { LEAF: 4, HANDLE: 10, HINGE_IN: 18, HINGE_ON: 19, HINGE_HALF: 20, MAX_W: 31, MIN_W: 39, MAX_H: 38, MIN_H: 40 };
 export const OVERLAYS = { in: 'Вкладная', full: 'Накладная', half: 'Полунакладная' };
@@ -29,10 +29,15 @@ function limit(system, dk) {
   return Number.isFinite(v) ? v : 0;
 }
 
+function panelHinge(db, row) {
+  return row && !/не выбирать/i.test(row.name) && row.art !== 'Отсутствует' &&
+    ![row.kod, ...db.komplekt(row).keys()].some(kod => /для стекла/i.test(db.get(kod)?.name));
+}
+
 export function doorOptions(db, system) {
   return {
     handles: rowsOf(db, system, DK.HANDLE).filter((r) => db.forProduct(r)),
-    families: [...new Set(rowsOf(db, system, DK.HINGE_IN).filter((r) => !(r.name ?? '').includes('не выбирать')).map((r) => r.sub).filter(Boolean))],
+    families: [...new Set(rowsOf(db, system, DK.HINGE_IN).filter(r => panelHinge(db, r)).map((r) => r.sub).filter(Boolean))],
     materials: db.byPos(KIND.ZAD).filter((r) => r.group === 'ДСП-МДФ-ДВП' && r.unit === 'м2' && !isKit(r) && r.t >= 16 && r.dop === 'ДСП'),
     minW: limit(system, DK.MIN_W), maxW: limit(system, DK.MAX_W), minH: limit(system, DK.MIN_H), maxH: limit(system, DK.MAX_H),
   };
@@ -66,9 +71,9 @@ function hingeFor(db, system, cfg, handle, overlay) {
   const row = (type) => (handle && /без ручек/i.test(handle.name) ? db.get(direct[type]) : null)
     ?? hingeRow(db, system, type, cfg.family);
   const matching = row(overlay);
-  if (matching) return { row: matching, kind: HINGE_KIND[overlay] };
+  if (panelHinge(db, matching)) return { row: matching, kind: HINGE_KIND[overlay] };
   const inset = row('in');
-  return inset && { row: inset, kind: KIND.HINGE_IN };
+  return panelHinge(db, inset) && { row: inset, kind: KIND.HINGE_IN };
 }
 
 export function doorOpeningFromParts(parts) {
@@ -91,6 +96,7 @@ export function doorOpeningFromParts(parts) {
 
 export function createDoor(project, db, product, system, cfg, point) {
   const opt = doorOptions(db, system);
+  if (cfg.family && !opt.families.includes(cfg.family)) throw new BuildError('Петли не подходят для двери из ДСП');
   const leafRow = db.get(cfg.kod);
   if (!leafRow) throw new BuildError('Не выбран материал двери');
   const t = leafRow.t;
@@ -176,7 +182,7 @@ function addHandle(project, product, zone, leaf, row, pos) {
   if (pos[1] === 'B') bottom = leaf.box.b + HANDLE_INSET;
   if (pos[1] === 'T') bottom = leaf.box.t - HANDLE_INSET - sy;
   project.addPart(product, {
-    kind: KIND.HANDLE, group: horizontal ? 1 : 2, kod: row.kod, name: row.name, color: row.color ?? '', title: row.name, parent: zone.id, casper: true,
+    kind: KIND.HANDLE, group: horizontal ? 1 : 2, mount:handleMounts(row), kod: row.kod, name: row.name, color: row.color ?? '', title: row.name, parent: zone.id, casper: true,
     box: new Box(left, left + sx, bottom, bottom + sy, leaf.box.f, leaf.box.f + sz), data: { door: true, invisible: /без ручек/i.test(row.name) },
   });
 }

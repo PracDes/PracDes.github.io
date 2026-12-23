@@ -1,3 +1,6 @@
+import { download } from './download.js';
+import { drillingDialog } from './drilling-dialog.js';
+import { canDrill } from '../core/drilling.js';
 import { confirmDialog, h } from './dialogs.js';
 import { DRAG_STEP, rootPart } from '../core/move.js';
 import { canLockPart, KIND, POSTS } from '../core/model.js';
@@ -12,14 +15,6 @@ const ARROWS = {
   ArrowLeft: ['x', -1], ArrowRight: ['x', 1],
   ArrowUp: ['y', 1], ArrowDown: ['y', -1],
 };
-
-function download(name, blob) {
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(blob);
-  a.download = name;
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-}
 
 export function bindCommands(app, viewport, panels) {
   const toast = document.getElementById('toast');
@@ -37,9 +32,10 @@ export function bindCommands(app, viewport, panels) {
     fileInput.value = '';
     if (!file) return;
     try {
-      const { project, skipped } = importNpProject(new Uint8Array(await file.arrayBuffer()), app.db);
+      const { project, skipped, warnings } = importNpProject(new Uint8Array(await file.arrayBuffer()), app.db);
       app.loadProject(project);
-      if (skipped) app.toast(`Не загружены элементы, которых нет в веб-версии: ${skipped}`);
+      if (skipped) warnings.push(`Не загружено элементов: ${skipped}`);
+      if (warnings.length) app.toast(warnings.join(' '));
     } catch (e) {
       if (!(e instanceof NpImportError)) console.error(e);
       app.toast(e instanceof NpImportError ? e.message : 'Файл проекта не прочитан: ' + e.message);
@@ -52,6 +48,7 @@ export function bindCommands(app, viewport, panels) {
     try {
       const saved = exportNpProject(app.project, app.db, contract);
       app.mutate(() => { app.project.info = saved.contract; });
+      if (saved.webOnly) app.toast('Правки автоматических схем и конфликтные отверстия доступны только в Web. Для проверки используйте отчёт Excel.');
       download(saved.name, new Blob([saved.bytes], { type: 'application/zip' }));
     } catch (e) {
       console.error(e);
@@ -88,7 +85,9 @@ export function bindCommands(app, viewport, panels) {
     'view-iso': () => viewport.view('iso'),
     'boundary-color': () => viewport.cycleBoundaryColor(),
     'part-outline': () => { viewport.cyclePartOutline(); updateOutlineButton(); },
-    'toggle-doors': () => viewport.toggleDoors(),
+    'part-drilling': () => drillingDialog(app, app.selected),
+    'toggle-drilling': () => { viewport.showDrilling = !viewport.showDrilling; viewport.sync(); updateDrilling(); },
+    'toggle-doors':  () => viewport.toggleDoors(),
     'toggle-walls': () => { viewport.showWalls = !viewport.showWalls; viewport.sync(); },
     'report-xlsx': async () => {
       const { exportReport } = await import('./xlsx.js');
@@ -96,6 +95,17 @@ export function bindCommands(app, viewport, panels) {
     },
   };
   document.querySelectorAll('[data-cmd]').forEach((b) => b.addEventListener('click', () => commands[b.dataset.cmd]?.()));
+  const editMenu = document.querySelector('#menubar [data-cmd="part-drilling"]');
+  const marksMenu = document.querySelector('#menubar [data-cmd="toggle-drilling"]');
+  const marksCheck = document.getElementById('drilling-marks');
+  function updateDrilling() {
+    editMenu.disabled = app.mode !== 'product' || !!app.placement || !canDrill(app.selected);
+    marksCheck.checked = viewport.showDrilling;
+    marksMenu.setAttribute('aria-pressed', String(viewport.showDrilling));
+    marksMenu.textContent = viewport.showDrilling ? 'Скрыть метки присадки в 3D' : 'Показать метки присадки в 3D';
+  }
+  for (const event of ['change', 'mode', 'select', 'placement']) app.addEventListener(event, updateDrilling);
+  updateDrilling();
   const undoButtons = document.querySelectorAll('[data-cmd="undo"]');
   const redoButtons = document.querySelectorAll('[data-cmd="redo"]');
   const updateHistory = () => {
@@ -160,6 +170,7 @@ export function bindCommands(app, viewport, panels) {
     ] : [[part.stenDver === -9 ? 'Разблокировать [полностью]' : 'Разблокировать', () => app.setPartLock(-1)]] : [];
     openMenu(e, [
       ['Крепления и размеры', () => panels.showPartPanel()],
+      ...(canDrill(part) ? [['Присадка детали…', () => drillingDialog(app, part)]] : []),
       ...(POSTS.has(root.kind) ? [['Добавить настенную колонну / трубу', () => app.addWallBracket(root)]] : []),
       ...locks,
       ...(root.kind === KIND.DOOR_ZONE ? [['Скрыть дверь', () => viewport.hideDoor(root)]] : []),

@@ -4,6 +4,8 @@ import { DRAWER_KINDS } from './drawers.js';
 import { grossSize, netSize, partCost, edgeList, priceUnit, itemCost } from './price.js';
 import { resolveSostav, kitCost, krepCount } from './krep.js';
 
+import { drillingPlan } from './drilling.js';
+
 const REPORT_NO = 2;
 
 const fmt = (v, digits) => v.toLocaleString('ru-RU', { minimumFractionDigits: digits, maximumFractionDigits: digits, useGrouping: false });
@@ -78,14 +80,15 @@ function detailName(part, row) {
   return part.data.fitting ? row.name : part.title || row.name;
 }
 
-function detailKey(part, gross, name) {
+function detailKey(part, gross, name, holes = []) {
+  const pattern = holes.map(h => [h.face,h.u,h.v,h.diameter,h.depth,h.through,h.reason].join(':')).sort().join(';');
   const edges = edgeSides(part.group).map((s) => `${part.kr[s] > 0 ? part.edgeKod[s] : 0}`).join('.');
   const length = part.data.lengthAxis ? size(fittingLength(part)) : '';
-  return [part.kod, name, part.group, size(gross.a), size(gross.b), length, edges,
+  return [part.kod, name, part.group, size(gross.a), size(gross.b), length, edges, pattern,
     SIDES.map((s) => `${part.ftex[s]}:${part.mount[s] ? part.krep[s] : 0}`).join('.')].join('|');
 }
 
-function collectDetails(db, product) {
+function collectDetails(db, product, drillMap) {
   const groups = new Map();
   for (const part of product.realParts()) {
     const row = db.get(part.kod);
@@ -93,28 +96,25 @@ function collectDetails(db, product) {
     if (!inReport(row)) continue;
     const gross = grossSize(part);
     const name = detailName(part, row);
-    const key = detailKey(part, gross, name);
+    const key = detailKey(part, gross, name, drillMap.get(part.id));
     let g = groups.get(key);
-    if (!g) { g = { part, row, name, gross, count: 0 }; groups.set(key, g); }
+    if (!g) { g = { part, row, name, gross, count: 0, ids: [] }; groups.set(key, g); }
+    g.ids.push(part.id);
     g.count += part.qty * product.count;
   }
   return [...groups.values()];
 }
 
-function collectKrep(db, product) {
+function collectKrep(db, product, mounts) {
   const groups = new Map();
-  for (const part of product.realParts()) {
+  for (const mount of mounts) {
+    const {owner: part, side, row} = mount;
     if (part.excluded) continue;
-    for (const side of SIDES) {
-      if (!part.mount[side] || !part.krep[side]) continue;
-      const row = db.get(part.krep[side]);
-      if (!row) continue;
-      const sostav = resolveSostav(db, product, part, row);
-      const key = [row.kod, [...sostav].map(([k, n]) => `${k}x${n}`).join(',')].join('|');
-      let g = groups.get(key);
-      if (!g) { g = { row, part, sostav, count: 0 }; groups.set(key, g); }
-      g.count += krepCount(db, part, side) * part.qty * product.count;
-    }
+    const sostav = resolveSostav(db, product, part, row);
+    const key = [row.kod, [...sostav].map(([k, n]) => `${k}x${n}`).join(',')].join('|');
+    let g = groups.get(key);
+    if (!g) { g = { row, part, sostav, count: 0 }; groups.set(key, g); }
+    g.count += krepCount(db, part, side, mount) * part.qty * product.count;
   }
   return [...groups.values()].filter((g) => g.count > 0);
 }
@@ -134,9 +134,12 @@ export function productReport(db, product, prefix) {
         row.color ?? '', row.unit ?? 'шт.', metric ? qty3(n * length / 1000) : String(n), money(sub.cost * qty)] });
     }
   };
-  for (const d of collectDetails(db, product)) {
+  const { holes: drillMap, mounts } = drillingPlan(db, product,{includeConflicts:true});
+  const drilling = [], drillingConflicts=[], positions = new Map();
+  for (const d of collectDetails(db, product, drillMap)) {
     pos += 1;
     const num = prefix + pos;
+    for (const id of d.ids) positions.set(id, num);
     const hardware = d.part.data.fitting || d.part.kind >= 1000 || d.part.kind === KIND.GUIDE || DRAWER_KINDS.has(d.part.kind);
     const length = d.part.data.fitting ? fittingLength(d.part) : Math.max(d.part.box.sx, d.part.box.sy, d.part.box.sz);
     const detail = hardware ? hardwareDetail(db, product, d.part, d.row, d.part.data.fitting ? length : 0, () => length) : null;
@@ -184,7 +187,7 @@ export function productReport(db, product, prefix) {
       }
     }
   }
-  for (const k of collectKrep(db, product)) {
+  for (const k of collectKrep(db, product, mounts)) {
     const main = inReport(k.row);
     let num = '';
     if (main) {
@@ -212,7 +215,25 @@ export function productReport(db, product, prefix) {
       }
     }
   }
-  return { rows, total };
+  for (const [partId, holes] of drillMap) {
+    const p = product.get(partId);
+    for (const h of holes) (h.reason ? drillingConflicts : drilling).push({ ...h, partId, position: positions.get(partId), title: p.title || p.name, qty: p.qty * product.count });
+  }
+  const machining = new Map();
+  for (const hole of drilling) {
+    if (!hole.manual) continue;
+    const d = hole.diameter;
+    const kod = d <= 10 ? 2261 : d <= 20 ? 2262 : d < 35 ? 2263 : d === 35 ? 2264 : d <= 60 ? 2265 : 2266;
+    machining.set(kod, (machining.get(kod) ?? 0) + hole.qty);
+  }
+  for (const [kod, count] of machining) {
+    const row = db.get(kod);
+    if (!row || !inReport(row)) continue;
+    const cost = Number(row.price ?? 0) * count;
+    total += cost;
+    rows.push({ type: 'row', cells: [prefix + ++pos, row.name, row.art ?? '', '', '', '', row.unit || 'шт.', String(count), money(cost)] });
+  }
+  return { rows, total, drilling, drillingConflicts };
 }
 
 export function projectReport(db, project) {
@@ -222,7 +243,7 @@ export function projectReport(db, project) {
   for (const product of project.products) {
     const r = productReport(db, product, many ? `${product.num}-` : '');
     grand += r.total;
-    blocks.push({ product, rows: r.rows, total: r.total });
+    blocks.push({ product, ...r });
   }
   return { blocks, total: grand };
 }
